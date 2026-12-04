@@ -31,39 +31,40 @@ story.append(Paragraph(f'Se cruzan día a día los dos calendarios: el de Diego 
     f'{sum(1 for d in DAYS if P[d]["ini"])} días con turno). Se considera que una persona está «fuera de casa» desde 30 minutos antes de entrar hasta 30 minutos después de salir. '
     'Diego: mañana 06:45-15:00 y noche 23:00-07:00 (después de la noche duerme hasta media tarde). '
     f'Hay <b>solape</b> cuando los dos están fuera a la vez y alguien tiene que quedarse con los niños.', B))
-story.append(Paragraph(f'<b>Del 15 de septiembre a final de año {NOMBRE} tiene jornada reducida</b> (4 horas: mañana 10:00-14:00, tarde 16:00-20:00). '
-    'En ese periodo no se cuentan solapes: solo se marcan los días en que trabajáis los dos (apartado propio al final). Todos los recuentos de solapes son del 1 de enero al 14 de septiembre.', B))
+story.append(Paragraph(f'<b>Del {DESDE} a final de año {NOMBRE} tiene jornada reducida</b> (4 horas: mañana 10:00-14:00, tarde 16:00-20:00). '
+    'En ese periodo no se cuentan solapes: solo se marcan los días en que trabajáis los dos (apartado propio al final). Todos los recuentos de solapes son del 1 de enero al ' + HASTA + '.', B))
 story.append(Paragraph('Resumen', H2))
 data = [['Situación', 'Días']]; hl = []
 for k, lab in TIP.items():
     data.append([Paragraph(lab, SM), cnt.get(k, 0)])
     if k in ('MM', 'NM', 'NT', 'MT') and cnt.get(k, 0): hl.append((1, len(data) - 1, '#F8CBAD'))
 data.append([Paragraph('<b>Días con algún solape (necesitan ayuda con los niños)</b>', SM), len(problema)]); hl.append((1, len(data) - 1, '#F8CBAD'))
-data.append([Paragraph('Días que trabajáis los dos (en cualquier turno), hasta el 14 sep', SM), len(both)])
-data.append([Paragraph(f'Días que trabajáis los dos del 15 sep a fin de año ({NOMBRE} con jornada reducida)', SM), len(both_red)])
+data.append([Paragraph(f'Días que trabajáis los dos (en cualquier turno), hasta el {HASTA_C}', SM), len(both)])
+data.append([Paragraph(f'Días que trabajáis los dos del {DESDE_C} a fin de año ({NOMBRE} con jornada reducida)', SM), len(both_red)])
 data.append([Paragraph('Días que <b>compartís turno</b> (los dos de mañana el mismo día)', SM), cnt.get('MM', 0)])
-data.append([Paragraph('Fines de semana (sábado o domingo) que trabajáis los dos, hasta el 14 sep', SM), len(finde_ambos)])
+data.append([Paragraph(f'Fines de semana (sábado o domingo) que trabajáis los dos, hasta el {HASTA_C}', SM), len(finde_ambos)])
 data.append([Paragraph('Días que libráis los dos (incluye vacaciones)', SM), len(libres)])
 story.append(tbl(data, [13 * cm, 2.5 * cm], fs=8, hl=hl))
 story.append(Paragraph('En naranja, las situaciones en que los niños se quedan sin ninguno de los dos.', SM))
 # por mes
 story.append(Paragraph('Solapes por mes', H2))
 data = [['Mes', 'Mañana-mañana', 'Noche→mañana', 'Noche-tarde', 'Mañana→tarde', 'Relevo justo', 'Total con solape']]
-for m in range(1, 10):
+for m in range(1, CUT.month + (1 if CUT.day > 1 else 0)):
     c = pm[m]; tot = len({e[0] for e in eventos if e[0].month == m and e[1] in ('MM', 'NM', 'NT', 'MT')})
-    data.append([MES[m - 1].capitalize() + (' (1-14)' if m == 9 else ''), c['MM'], c['NM'], c['NT'], c['MT'], c['JUSTO'], tot])
+    data.append([MES[m - 1].capitalize() + (f' (1-{HASTA.split()[0]})' if m == CUT.month and CUT.day > 1 else ''), c['MM'], c['NM'], c['NT'], c['MT'], c['JUSTO'], tot])
 data.append(['TOTAL', cnt['MM'], cnt['NM'], cnt['NT'], cnt['MT'], cnt['JUSTO'], len(problema)])
 story.append(tbl(data, [2.6 * cm, 2.4 * cm, 2.4 * cm, 2.2 * cm, 2.4 * cm, 2.2 * cm, 2.6 * cm], fs=7.8))
 # gráfico
-fig, ax = plt.subplots(figsize=(9.5, 3.2)); x = range(9); bot = [0] * 9
+NMS = CUT.month if CUT.day > 1 else CUT.month - 1
+fig, ax = plt.subplots(figsize=(9.5, 3.2)); x = range(NMS); bot = [0] * NMS
 for k, lab, colr in (('MM', 'Mañana-mañana', '#A9D18E'), ('NM', 'Noche→mañana', '#E97132'), ('NT', 'Noche-tarde', '#C9A7E0'), ('MT', 'Mañana→tarde', '#4472C4')):
     v = [pm[m + 1][k] for m in x]; ax.bar(x, v, bottom=bot, label=lab, color=colr); bot = [a + b for a, b in zip(bot, v)]
-ax.set_xticks(list(x)); ax.set_xticklabels([m[:3] for m in MES[:9]]); ax.spines[['top', 'right']].set_visible(False)
+ax.set_xticks(list(x)); ax.set_xticklabels([m[:3] for m in MES[:NMS]]); ax.spines[['top', 'right']].set_visible(False)
 ax.legend(ncol=4, fontsize=8, frameon=False, loc='upper center', bbox_to_anchor=(0.5, 1.15)); ax.set_ylabel('días')
 plt.tight_layout(); im = os.path.join(WORK, '_pareja.png'); plt.savefig(im, dpi=170); plt.close()
 story.append(Spacer(1, 4)); story.append(Image(im, width=17 * cm, height=5.7 * cm))
 # por día de la semana
-story.append(Paragraph('Hasta el 14 de septiembre. Desde el 15 de septiembre no se cuentan solapes (jornada reducida).', SM))
+story.append(Paragraph(f'Hasta el {HASTA}. Desde el {DESDE} no se cuentan solapes (jornada reducida).', SM))
 story.append(Paragraph('¿Qué días de la semana fallan más?', H2))
 wdc = collections.Counter(d.weekday() for d in problema)
 story.append(Paragraph(', '.join(f"{DS[k]}: <b>{wdc.get(k, 0)}</b>" for k in range(7)) + '.', B))
@@ -91,15 +92,15 @@ for s in sats:
         if s >= CUT: col4 = ('trabajáis los dos: ' + ', '.join(DS[x.weekday()] for x in (s, sun) if x in both_red)) if any(x in both_red for x in (s, sun)) else ''
         data.append([f"{s.day}-{sun.day} {MC[sun.month-1]}", dd, pp, col4])
 story.append(tbl(data, [3 * cm, 2.6 * cm, 6.4 * cm, 5 * cm], fs=7.2))
-story.append(Paragraph(f'Desde el 15 de septiembre, horario reducido de {NOMBRE} y solo se indica si trabajáis los dos. Diego: M mañana, N noche, VAC vacaciones, - libre. Se listan los fines de semana en que trabaja al menos uno de los dos.', SM))
+story.append(Paragraph(f'Desde el {DESDE}, horario reducido de {NOMBRE} y solo se indica si trabajáis los dos. Diego: M mañana, N noche, VAC vacaciones, - libre. Se listan los fines de semana en que trabaja al menos uno de los dos.', SM))
 # jornada reducida
-story.append(PageBreak()); story.append(Paragraph(f'Del 15 de septiembre a final de año — días que trabajáis los dos', H1))
+story.append(PageBreak()); story.append(Paragraph(f'Del {DESDE} a final de año — días que trabajáis los dos', H1))
 story.append(Paragraph(f'{NOMBRE} trabaja 4 horas: de mañana 10:00-14:00 y de tarde 16:00-20:00. No se cuentan solapes; solo se marcan los días en que trabajáis los dos: '
     f'<b>{len(both_red)} días</b>.', B))
 cm_ = collections.Counter((d.month, DG[d], ptipo(d)) for d in both_red)
 data = [['Mes'] + [Paragraph(f'<b>Diego {a}<br/>{NOMBRE} {b}</b>', SM) for a, b in (('mañana','mañana'),('mañana','tarde'),('noche','mañana'),('noche','tarde'))] + ['Total']]
-for m in range(9, 13):
-    data.append([MES[m-1].capitalize() + (' (15-30)' if m == 9 else ''), cm_[(m,'M','M')], cm_[(m,'M','T')], cm_[(m,'N','M')], cm_[(m,'N','T')], sum(1 for d in both_red if d.month == m)])
+for m in range(CUT.month, 13):
+    data.append([MES[m-1].capitalize() + (f' ({CUT.day}-30)' if m == CUT.month and CUT.day > 1 else ''), cm_[(m,'M','M')], cm_[(m,'M','T')], cm_[(m,'N','M')], cm_[(m,'N','T')], sum(1 for d in both_red if d.month == m)])
 data.append(['TOTAL', sum(cm_[(m,'M','M')] for m in range(9,13)), sum(cm_[(m,'M','T')] for m in range(9,13)), sum(cm_[(m,'N','M')] for m in range(9,13)), sum(cm_[(m,'N','T')] for m in range(9,13)), len(both_red)])
 story.append(tbl(data, [2.6*cm, 3.3*cm, 3.3*cm, 3.3*cm, 3.3*cm, 1.6*cm], fs=7.2))
 story.append(Paragraph('Diego noche = la noche que empieza ese día a las 23:00.', SM))
@@ -113,10 +114,10 @@ tops = sorted(((cnt[k], TIP[k]) for k in ('NM', 'MM', 'NT', 'MT')), reverse=True
 for n, lab in tops:
     if n: story.append(Paragraph(f'• <b>{lab}</b>: {n} días.', B))
 story.append(Paragraph('Lecturas útiles', H2))
-mes_peor = max(range(1, 10), key=lambda m: len({e[0] for e in eventos if e[0].month == m and e[1] in ('MM', 'NM', 'NT', 'MT')}))
+mes_peor = max(range(1, NMS + 1), key=lambda m: len({e[0] for e in eventos if e[0].month == m and e[1] in ('MM', 'NM', 'NT', 'MT')}))
 story.append(Paragraph(f"• El mes más complicado es <b>{MES[mes_peor-1]}</b>.", B))
-story.append(Paragraph(f"• Del 1 de enero al 14 de septiembre hay <b>{len(problema)} días con solape</b>. Del 15 de septiembre a final de año, con la jornada reducida de {NOMBRE}, coincidís trabajando {len(both_red)} días.", B))
-story.append(Paragraph(f"• Hasta el 14 de septiembre, los dos trabajáis a la vez el fin de semana {len(finde_ambos)} días: esos días no hay colegio y hace falta ayuda seguro.", B))
+story.append(Paragraph(f"• Del 1 de enero al {HASTA} hay <b>{len(problema)} días con solape</b>. Del {DESDE} a final de año, con la jornada reducida de {NOMBRE}, coincidís trabajando {len(both_red)} días.", B))
+story.append(Paragraph(f"• Hasta el {HASTA}, los dos trabajáis a la vez el fin de semana {len(finde_ambos)} días: esos días no hay colegio y hace falta ayuda seguro.", B))
 story.append(Paragraph(f'• «Noche → mañana»: Diego llega a casa sobre las 07:30 y {NOMBRE} tiene que salir sobre las 06:30 (o 07:30 en domingo): '
     'durante ese hueco y la mañana (mientras Diego duerme) los niños necesitan a alguien.', B))
 story.append(Paragraph(f'• «Noche-tarde»: {NOMBRE} vuelve a las 23:30 (00:30 si sale a las 00:00) y Diego se va a las 22:30: queda una hora (o dos) sin nadie y la acostada de los niños.', B))

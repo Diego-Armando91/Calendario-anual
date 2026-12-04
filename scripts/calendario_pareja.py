@@ -51,17 +51,17 @@ for m in range(1, 13):
             elif d in BOTH: ax.add_patch(Rectangle((c + .04, y + .04), .92, .92, facecolor='none', edgecolor='#1F3864', linewidth=3.2, linestyle=(0, (2, 1))))
             if d in LIBRES and a != 'FEST': ax.text(c + .9, y + .17, '★', ha='center', va='center', fontsize=10, color='#2E7D32' if a != 'VAC' else 'white')
 fig.suptitle(f'Calendario 2027 — Diego y {NOMBRE}' + (f' · {TAG}' if TAG else ''), fontsize=28, fontweight='bold', y=0.988)
-fig.text(0.5, 0.95, f'En cada día: arriba Diego (código de turno), abajo {NOMBRE} (horario). Desde el 15 de septiembre, {NOMBRE} con jornada reducida (10-14 / 16-20).',
+fig.text(0.5, 0.95, f'En cada día: arriba Diego (código de turno), abajo {NOMBRE} (horario). Desde el {DESDE}, {NOMBRE} con jornada reducida (10-14 / 16-20).',
          ha='center', fontsize=13, color='#333')
 h = [Rectangle((0,0),1,1,facecolor=COL['M'],edgecolor='#999',label='Mañana'), Rectangle((0,0),1,1,facecolor=COL['T'],edgecolor='#999',label=f'Tarde ({NOMBRE})'),
      Rectangle((0,0),1,1,facecolor=COL['N'],edgecolor='#999',label='Noche (Diego)'), Rectangle((0,0),1,1,facecolor=COL['VAC'],edgecolor='#999',label='Vacaciones'),
      Rectangle((0,0),1,1,facecolor=COL['FEST'],edgecolor='#999',label='Festivo / cierre'), Rectangle((0,0),1,1,facecolor=COL['LIB'],edgecolor='#999',label='Libre'),
-     Rectangle((0,0),1,1,facecolor='white',edgecolor='#C00000',linewidth=3,label='Solape: hace falta ayuda con los niños (hasta 14 sep)'),
+     Rectangle((0,0),1,1,facecolor='white',edgecolor='#C00000',linewidth=3,label=f'Solape: hace falta ayuda con los niños (hasta {HASTA_C})'),
      Rectangle((0,0),1,1,facecolor='white',edgecolor='#1F3864',linewidth=3,linestyle=(0,(2,1)),label='Trabajáis los dos (sin solape)'),
      plt.Line2D([], [], marker='*', color='#2E7D32', linestyle='None', markersize=14, label='Libráis los dos')]
 if SIMPLE: h = h[:6]
 fig.legend(handles=h, loc='lower center', ncol=3, fontsize=13, frameon=False, bbox_to_anchor=(0.5, 0.03))
-if not SIMPLE: fig.text(0.5, 0.012, f'{len(BOTH)} días trabajáis los dos · {len(PROB)} con solape hasta el 14 de septiembre · {len(LIBRES)} días libráis los dos',
+if not SIMPLE: fig.text(0.5, 0.012, f'{len(BOTH)} días trabajáis los dos · {len(PROB)} con solape hasta el {HASTA} · {len(LIBRES)} días libráis los dos',
          ha='center', fontsize=13, color='#444')
 out = os.path.join(OUT, f'Calendario_2027_Diego_{NOMBRE}' + (f'_{TAG}' if TAG else '') + ('_turnos' if SIMPLE else '') + '.png')
 plt.savefig(out, dpi=130, facecolor='white'); print('ok', out, len(BOTH), len(PROB), len(LIBRES))

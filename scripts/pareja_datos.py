@@ -14,7 +14,10 @@ MES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septie
 MC = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']
 DS = ['lunes','martes','miércoles','jueves','viernes','sábado','domingo']
 f = lambda d: f"{DS[d.weekday()][:3]} {d.day} {MC[d.month-1]}"
-CUT = dt.date(Y, 9, 15)   # desde aquí la pareja tiene jornada reducida: mañana 10-14, tarde 16-20 (no se cuentan solapes)
+CUT = dt.date.fromisoformat(os.environ.get('PAREJA_REDUCIDA', '2027-09-01'))   # desde aquí la pareja tiene jornada reducida: mañana 10-14, tarde 16-20 (no se cuentan solapes)
+_pre = CUT - dt.timedelta(1)
+DESDE = f'{CUT.day} de {MES[CUT.month-1]}'; HASTA = f'{_pre.day} de {MES[_pre.month-1]}'
+DESDE_C = f'{CUT.day} {MC[CUT.month-1]}'; HASTA_C = f'{_pre.day} {MC[_pre.month-1]}'
 RED = {'M': ('10:00', '14:00'), 'T': ('16:00', '20:00')}
 
 # ---------------- calendario de la pareja (PDF Inditex)
