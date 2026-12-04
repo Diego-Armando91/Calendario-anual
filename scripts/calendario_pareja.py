@@ -8,15 +8,21 @@ TAG = sys.argv.pop(4) if len(sys.argv) > 4 else ''
 from pareja_datos import *
 from matplotlib.patches import Rectangle
 from paths import OUT
-# códigos de Diego tal cual están en el Excel (MS, NV...) y días rojos
-ws = openpyxl.load_workbook(XL)['Propuesta anual']
-row = [r for r in range(1, 40) if str(ws.cell(r, 1).value).strip().upper() == 'DIEGO ARMANDO'][0]
+# códigos de Diego (MS, NV...) y días rojos
 DCODE, DROJO = {}, set()
-for i, d in enumerate(DAYS):
-    c = ws.cell(row, 4 + i); v = str(c.value or '').strip().upper()
-    DCODE[d] = v if v in ('M','MS','MD','N','NV','NS') else ''
-    fl = c.fill
-    if fl is not None and fl.fill_type == 'solid' and fl.fgColor.type == 'rgb' and str(fl.fgColor.rgb).endswith('FF0000'): DROJO.add(d)
+if DPDF:
+    for d in DAYS:
+        t = DG[d]; w = d.weekday()
+        DCODE[d] = ({5: 'MS', 6: 'MD'}.get(w, 'M') if t == 'M' else {4: 'NV', 5: 'NS'}.get(w, 'N') if t == 'N' else '')
+    DROJO = DROJO_PDF
+else:
+    ws = openpyxl.load_workbook(XL)['Propuesta anual']
+    row = [r for r in range(1, 40) if str(ws.cell(r, 1).value).strip().upper() == 'DIEGO ARMANDO'][0]
+    for i, d in enumerate(DAYS):
+        c = ws.cell(row, 4 + i); v = str(c.value or '').strip().upper()
+        DCODE[d] = v if v in ('M','MS','MD','N','NV','NS') else ''
+        fl = c.fill
+        if fl is not None and fl.fill_type == 'solid' and fl.fgColor.type == 'rgb' and str(fl.fgColor.rgb).endswith('FF0000'): DROJO.add(d)
 COL = {'M': '#A9D18E', 'T': '#C9A7E0', 'N': '#E97132', 'VAC': '#404040', 'FEST': '#FF0000', 'LIB': '#F2F2F2'}
 def dk(d):
     if DG[d] == 'VAC': return 'VAC'
