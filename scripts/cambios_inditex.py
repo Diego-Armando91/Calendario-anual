@@ -69,7 +69,7 @@ for m in {d.month for d in CAM}:
 ia = [i for i, w in enumerate(words) if w['text'] == 'Anuales:'][0]; wa = words[ia + 1]
 anual = num(wa) + sum(delta.values())
 if sum(delta.values()): texto(wa, fmt(anual), wa['size'])
-c.save(); buf.seek(0)
+c.showPage(); c.save(); buf.seek(0)
 base = PdfReader(IN); ov = PdfReader(buf); out = PdfWriter(); p = base.pages[0]; p.merge_page(ov.pages[0]); out.add_page(p)
 with open(OUT, 'wb') as f: out.write(f)
 for d in sorted(CAM): print(d, d.strftime('%a'), ANT[d], '->', CAM[d])
