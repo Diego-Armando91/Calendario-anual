@@ -19,7 +19,7 @@ i0=CM.IDX[who]; code_lbl=[k for k in CM.summ][i0].split('(')[1].strip(')')
 nice=who.title().replace('Diego Armando','Diego')
 SPECIAL=CM.SPECIAL
 FEST_LAB=CM.C.FEST_LAB
-KIND={'M':'M','MS':'MW','MD':'MW','C':'C','T':'T','TS':'TW','TD':'TW','N':'N','NV':'N','NS':'NS'}
+KIND={'M':'M','MC':'M','MS':'MW','MD':'MW','C':'C','T':'T','TS':'TW','TD':'TW','N':'N','NV':'N','NS':'NS'}
 D={}; hrs=0
 if FROM_XLSX:
     _wb=openpyxl.load_workbook(sys.argv[1]); _PA='Propuesta anual' in _wb.sheetnames
@@ -31,7 +31,8 @@ if FROM_XLSX:
         f=c.fill; fc=None
         if f is not None and f.fill_type=='solid': fc=f.fgColor.rgb if f.fgColor.type=='rgb' else f'theme{f.fgColor.theme}'
         dd=CM.date[d]; w=CM.wd[d]
-        if v=='A': hrs+=8   # acumulación: no se trabaja pero cuenta para el cuadre de horas
+        if v=='MC': hrs+=6   # mañana corta (07:00-13:00)
+        elif v=='A': hrs+=8   # acumulación: no se trabaja pero cuenta para el cuadre de horas
         elif v in KIND: hrs+=7 if (v in ('N','NV','NS') and (w==6 or dd in SPECIAL)) else 8
         else: v=None
         if v=='A': k='acu'
