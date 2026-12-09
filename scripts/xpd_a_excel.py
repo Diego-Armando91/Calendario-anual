@@ -23,12 +23,12 @@ for i in range(365):
         w = d.weekday()
         v = {'M': {5: 'MS', 6: 'MD'}.get(w, 'M'), 'T': {5: 'TS', 6: 'TD'}.get(w, 'T'), 'N': {4: 'NV', 5: 'NS'}.get(w, 'N'), 'CM': 'C'}.get(x, x)
         if QUIEN == 'JUANMA' and x == 'M' and w < 5: v = 'C'
-        if old == 'V': conf.append(str(d))
+        if old in ('V', 'A'): conf.append(str(d))
         c.value = v; c.fill = NOF
     else:
-        if old != 'V': c.value = None          # libre (los festivos en rojo de BASE se mantienen)
+        if old not in ('V', 'A'): c.value = None   # libre (vacaciones y acumulación de BASE se mantienen) (los festivos en rojo de BASE se mantienen)
     base_cls = {'MS': 'M', 'MD': 'M', 'TS': 'T', 'TD': 'T', 'NV': 'N', 'NS': 'N', 'C': 'CM'}.get(old, old)
-    if (x or '-') != (base_cls if base_cls not in ('V', '') else '-'): difs.append((d, x or '-', old or '-'))
+    if (x or '-') != (base_cls if base_cls not in ('V', 'A', '') else '-'): difs.append((d, x or '-', old or '-'))
     cnt[str(c.value or '')] += 1
 wb.save(OUT)
 print('ok', OUT, dict(cnt), 'vacaciones de BASE que el XPD trabaja:', conf)
