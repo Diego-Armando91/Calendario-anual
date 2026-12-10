@@ -20,7 +20,7 @@ else:
     row = [r for r in range(1, 40) if str(ws.cell(r, 1).value).strip().upper() == 'DIEGO ARMANDO'][0]
     for i, d in enumerate(DAYS):
         c = ws.cell(row, 4 + i); v = str(c.value or '').strip().upper()
-        DCODE[d] = v if v in ('M','MS','MD','N','NV','NS') else ''
+        DCODE[d] = v if v in ('M','MS','MD','MC','N','NV','NS') else ''
         fl = c.fill
         if fl is not None and fl.fill_type == 'solid' and fl.fgColor.type == 'rgb' and str(fl.fgColor.rgb).endswith('FF0000'): DROJO.add(d)
 COL = {'M': '#A9D18E', 'T': '#C9A7E0', 'N': '#E97132', 'VAC': '#404040', 'FEST': '#FF0000', 'LIB': '#F2F2F2'}

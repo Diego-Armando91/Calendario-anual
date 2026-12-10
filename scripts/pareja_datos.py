@@ -84,7 +84,7 @@ if DPDF:
 else:
     ws = openpyxl.load_workbook(XL)['Propuesta anual']
     row = [r for r in range(1, 40) if str(ws.cell(r, 1).value).strip().upper() == 'DIEGO ARMANDO'][0]
-    CL = {'M': 'M', 'MS': 'M', 'MD': 'M', 'N': 'N', 'NV': 'N', 'NS': 'N', 'V': 'VAC'}
+    CL = {'M': 'M', 'MS': 'M', 'MD': 'M', 'MC': 'M', 'N': 'N', 'NV': 'N', 'NS': 'N', 'V': 'VAC'}
     DG = {d: CL.get(str(ws.cell(row, 4 + i).value or '').strip().upper(), 'LIB') for i, d in enumerate(DAYS)}
 # ---------------- intervalos (minutos desde el 1 de enero)
 def mins(d, hhmm):
