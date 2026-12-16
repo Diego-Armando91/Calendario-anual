@@ -189,7 +189,11 @@ def evaluar(asig, g, con_finde):
         if not razones: razones.append('el modelo la deja para no desequilibrar el reparto anual')
         filas.append(dict(p=nice(p), turno=grupo.capitalize(), t=t.lower(), w=w, ci=ci, a=a, b=b,
                           razones='; '.join(razones), cambio=', '.join(cambios) if cambios else '—'))
-    return dict(cnt=cnt, pct=pct, rng=rng, pc=pc, reps=filas, same=same, samec=samec, var=var, uno=uno,
+    pcw = collections.defaultdict(set)
+    for (w, grupo, p), ts in asig.items():
+        if 'PRODUCT CARE' in ts[:2] and any(p in pres.get((w, grupo, c), {}) for c in (0, 1)): pcw[(grupo, p)].add(w)
+    pc_seg = sorted((w, nice(p), grupo) for (grupo, p), ws in pcw.items() for w in ws if w + 1 in ws)
+    return dict(pc_seg=pc_seg, cnt=cnt, pct=pct, rng=rng, pc=pc, reps=filas, same=same, samec=samec, var=var, uno=uno,
                 sin_ver=sin_ver, sin_tarea=sin_tarea, finde=sum(1 for ts in asig.values() if ts[2]),
                 nrep=collections.Counter(f['p'] for f in filas))
 
@@ -295,24 +299,28 @@ def main():
 
     # PC y por persona
     s.append(P('3. Product care y repeticiones por persona', H2))
-    data = [['Persona', 'Turno', 'PC días (justo)', na, nb, 'PC tarde horas', 'Repite (1)', 'Repite (2)']]
+    data = [['Persona', 'Turno', f'PC: {na}', f'PC: {nb}', 'PC tarde horas', 'Repite (1)', 'Repite (2)']]
+    vistos = set()
+    def celda(v):
+        return f"{v['dias']} de {pt(v['justo'])} ({v['dias'] - v['justo']:+.0f})" if v else '—'
     for p in orden:
         for G in GR:
             if (G, p) not in A['pc'] and (G, p) not in B['pc']: continue
             va, vb = A['pc'].get((G, p)), B['pc'].get((G, p))
-            j = (vb or va)['justo']
             h = f"{va['horas']} / {vb['horas']}" if G == 'TARDE' and va and vb else '—'
-            data.append([nice(p), G.capitalize(), pt(j), f"{va['dias']} ({va['dias'] - va['justo']:+.0f})" if va else '—',
-                         f"{vb['dias']} ({vb['dias'] - vb['justo']:+.0f})" if vb else '—', h,
-                         A['nrep'].get(nice(p), 0) if G == 'MAÑANA' or (G, p) not in [(gg, p) for gg in ('MAÑANA',)] else '',
-                         B['nrep'].get(nice(p), 0)])
-    # repeticiones por persona solo una vez (primera fila de esa persona)
-    vistos = set()
-    for fila in data[1:]:
-        if fila[0] in vistos: fila[6] = fila[7] = ''
-        else: fila[6] = A['nrep'].get(fila[0], 0); fila[7] = B['nrep'].get(fila[0], 0); vistos.add(fila[0])
-    s.append(tbl(data, [2.7 * cm, 1.5 * cm, 2.2 * cm, 2.5 * cm, 2.5 * cm, 2.4 * cm, 2.0 * cm, 2.0 * cm], fs=7, pad=1))
-    s.append(P(f'Entre paréntesis, días por encima o por debajo de lo justo (el PC del turno repartido según los días de lunes a viernes de cada uno). Repite (1) = {na}; Repite (2) = {nb}.', SM))
+            r1 = r2 = ''
+            if nice(p) not in vistos:
+                r1, r2 = A['nrep'].get(nice(p), 0), B['nrep'].get(nice(p), 0); vistos.add(nice(p))
+            data.append([nice(p), G.capitalize(), celda(va), celda(vb), h, r1, r2])
+    s.append(tbl(data, [2.7 * cm, 1.5 * cm, 3.3 * cm, 3.3 * cm, 2.4 * cm, 2.1 * cm, 2.1 * cm], fs=7, pad=1))
+    s.append(P(f'PC: días de product care que hace, de los que le tocarían por justo (el PC del turno repartido según sus días de lunes a viernes); '
+               f'entre paréntesis, cuánto se pasa o le falta. Cada versión tiene su propio «justo» porque el total de PC del turno cambia un poco. '
+               f'PC tarde horas: {na} / {nb}. Repite (1) y (2): cuántas veces repite esa persona la tarea del ciclo anterior en {na} y en {nb} '
+               '(de cualquier tarea; el PC no cuenta porque es la misma persona toda la semana).', SM))
+    def segs(r):
+        return '; '.join(f"{x[1]} ({x[2].lower()}) {SEM[x[0]][1].day}-{MESES[SEM[x[0]][1].month - 1]} y {SEM[x[0] + 1][1].day}-{MESES[SEM[x[0] + 1][1].month - 1]}"
+                         for x in r['pc_seg']) or 'ninguna'
+    s.append(P(f'<b>Product care dos semanas seguidas</b> — {na} ({len(A["pc_seg"])}): {segs(A)}. {nb} ({len(B["pc_seg"])}): {segs(B)}.', SM))
 
     # listas de repeticiones
     def lista(nombre, r):
