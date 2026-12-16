@@ -249,6 +249,28 @@ for r in range(1, cal.max_row + 1):
         cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
     usadas.add(key); escritas += 1
 print('filas con tarea', escritas, 'de', len(asig))
+# cabeceras de los ciclos en cada semana (formato de Diego): turno en B:C combinado y fila «CICLO 1 / CICLO 2»
+from openpyxl.styles.colors import Color
+med = Side(style='medium'); CAJA = Border(left=med, right=med, top=med, bottom=med)
+F_TURNO = PatternFill('solid', fgColor=Color(theme=7, tint=0.3999755851924192))
+F_CICLO = PatternFill('solid', fgColor=Color(theme=7, tint=0.5999938962981048))
+def cab(r, texto, fill, merge=True, col=2):
+    if merge:
+        for m in list(cal.merged_cells.ranges):
+            if m.min_row == r and m.min_col == 2: cal.unmerge_cells(str(m))
+        cal.merge_cells(start_row=r, start_column=2, end_row=r, end_column=3)
+    c = cal.cell(r, col, texto); c.font = Font(name='Calibri', size=11, bold=True); c.fill = fill
+    c.alignment = Alignment(horizontal='center', vertical='center')
+    for cc in (2, 3) if merge else (col,):
+        cal.cell(r, cc).border = CAJA
+        if merge: cal.cell(r, cc).fill = fill
+for r in range(1, cal.max_row + 1):
+    d = cal.cell(r, 4).value
+    if isinstance(d, dt.datetime):
+        cab(r, 'MAÑANA', F_TURNO)
+        cab(r + 1, 'CICLO 1', F_CICLO, merge=False, col=2); cab(r + 1, 'CICLO 2', F_CICLO, merge=False, col=3)
+    elif isinstance(d, str) and d.strip().upper() in ('TARDE', 'NOCHE') and not isinstance(cal.cell(r - 1, 4).value, dt.datetime) and cal.cell(r - 1, 4).value != 'LUNES':
+        cab(r, d.strip().upper(), F_TURNO)
 faltan = [k for k in asig if k not in usadas]
 if faltan: print('sin fila en CALENDARIO:', faltan[:10], len(faltan))
 
