@@ -654,7 +654,8 @@ print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 
 # ---------- PASO 1 (prueba por partes): solo product care para todos + rotación limpia de Juanma (central) y Chema en la mañana
 PASO = os.environ.get('PASO', '')
-if PASO == '1':
+PASO_N = PASO
+if PASO in ('1', '2', '3'):
     FIJOS_M = ['JUANMA', 'CHEMA']
     ORDEN_T = ['VARIOS', 'CARGA', 'ENCAJADO']          # el orden de la rueda
     nuevo = {}
@@ -682,62 +683,71 @@ if PASO == '1':
                     if t:
                         nuevo.setdefault((w, grupo, pc), [None] * NC)[ci] = t; lst.remove(t)
                 info_c[(w, grupo, ci)] = (pres, lst, activos, uno)
-    # 2) rueda limpia de Juanma y Chema (programación dinámica sobre sus ciclos de mañana, también el finde)
-    slots = []
-    for w in range(len(SEM)):
-        for ci in (0, 1):
-            k = (w, 'MAÑANA', ci)
-            if k in info_c and any(p in info_c[k][0] for p in FIJOS_M): slots.append((w, ci))
-        if FINDE:
-            fs = finde_semana(w).get('MAÑANA', {})
-            if any(p in fs for p in FIJOS_M): slots.append((w, 2))
-    def opciones(w, ci):
-        """tareas posibles de cada uno en ese ciclo (None = no está o se queda en blanco)"""
-        res = {}
-        if ci == 2:
-            fs = finde_semana(w)['MAÑANA']; n = max(sum(1 for p in fs if d in fs[p]) for d in (5, 6))
-            base = ['VARIOS'] if n <= 1 else ['VARIOS', 'CARGA']
-            for p in FIJOS_M: res[p] = base if p in fs else [None]
-            return res, n > 1
-        pres, lst, activos, uno = info_c[(w, 'MAÑANA', ci)]
-        for p in FIJOS_M:
-            if p not in pres: res[p] = [None]; continue
-            fijo = (nuevo.get((w, 'MAÑANA', p)) or [None] * NC)[ci]
-            if fijo: res[p] = [fijo]; continue
-            ts = sorted(set(lst), key=lambda t: TAREAS.index(t))
-            if uno[p]: ts = [t for t in ts if t not in IMPORTANTES] or [None]
-            res[p] = ts
-        return res, True
-    def coste_t(p, t, ult, w, ci):
+    # 2) ruedas limpias de los fijos (programación dinámica sobre sus ciclos, también el finde en mañana y tarde)
+    RUEDAS = [('MAÑANA', ['JUANMA', 'CHEMA']), ('NOCHE', ['ARMANDO', 'RUBEN S', 'JUANMA V']),
+              ('TARDE', ['MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'])][:int(PASO_N)]
+    def coste_t(t, ult):
         if t is None or t == 'PRODUCT CARE': return 0
         c = 0
         if ult == t: c += 1000                                   # repetir la del ciclo anterior
         if t in ORDEN_T and ult in ORDEN_T and t != ORDEN_T[(ORDEN_T.index(ult) + 1) % 3]: c += 6   # se sale del orden de la rueda
         if t not in ORDEN_T: c += 4                              # encajado 2 / RFID: mejor las de la rueda
         return c
-    # estado: (última J, última C, tareas de la semana J, tareas de la semana C, semana)
-    est = {(None, None, frozenset(), frozenset(), -1): (0, [])}
-    for (w, ci) in slots:
-        ops, distintas = opciones(w, ci)
-        nxt = {}
-        for (uJ, uC, sJ, sC, ws), (c0, hist) in est.items():
-            if ws != w: sJ, sC = frozenset(), frozenset()
-            for tJ in ops['JUANMA']:
-                for tC in ops['CHEMA']:
-                    if tJ and tC and tJ == tC and tJ != 'PRODUCT CARE': continue
-                    if (tJ and tJ != 'PRODUCT CARE' and tJ in sJ) or (tC and tC != 'PRODUCT CARE' and tC in sC): continue
-                    c = c0 + coste_t('JUANMA', tJ, uJ, w, ci) * (ci < 2) + coste_t('CHEMA', tC, uC, w, ci) * (ci < 2)
-                    # el finde no cuenta como repetición: no cambia la última; el PC tampoco rompe la rueda
-                    nJ = uJ if (ci == 2 or not tJ or tJ == 'PRODUCT CARE') else tJ
-                    nC = uC if (ci == 2 or not tC or tC == 'PRODUCT CARE') else tC
-                    key = (nJ, nC, sJ | ({tJ} if tJ else set()), sC | ({tC} if tC else set()), w)
-                    if key not in nxt or c < nxt[key][0]: nxt[key] = (c, hist + [(w, ci, tJ, tC)])
-        est = nxt
-    coste_rueda, mejor = min(est.values(), key=lambda x: x[0])
-    for (w, ci, tJ, tC) in mejor:
-        g_ = 'MAÑANA'
-        for p, t in (('JUANMA', tJ), ('CHEMA', tC)):
-            if t: nuevo.setdefault((w, g_, p), [None] * NC)[ci] = t
+    def rueda(G, FJ):
+        slots = []
+        for w in range(len(SEM)):
+            for ci in (0, 1):
+                k = (w, G, ci)
+                if k in info_c and any(p in info_c[k][0] for p in FJ): slots.append((w, ci))
+            if FINDE and G in ('MAÑANA', 'TARDE'):
+                fs = finde_semana(w).get(G, {})
+                if any(p in fs for p in FJ): slots.append((w, 2))
+        def opciones(w, ci):
+            res = {}
+            if ci == 2:
+                fs = finde_semana(w)[G]; n = max(sum(1 for p in fs if d in fs[p]) for d in (5, 6))
+                base = ['VARIOS'] if n <= 1 else ['VARIOS', 'CARGA']
+                for p in FJ: res[p] = base if p in fs else [None]
+                return res
+            pres, lst, activos, uno = info_c[(w, G, ci)]
+            for p in FJ:
+                if p not in pres: res[p] = [None]; continue
+                fijo = (nuevo.get((w, G, p)) or [None] * NC)[ci]
+                if fijo: res[p] = [fijo]; continue
+                ts = sorted(set(lst), key=lambda t: TAREAS.index(t))
+                if uno[p]: ts = [t for t in ts if t not in IMPORTANTES] + [None]   # 1 día: tarea menor o en blanco
+                res[p] = ts
+            return res
+        nF = len(FJ)
+        est = {(tuple([None] * nF), tuple([frozenset()] * nF), -1): (0, None)}
+        for (w, ci) in slots:
+            ops = opciones(w, ci)
+            # los que no son fijos y ya tienen tarea fija en este ciclo (PC): sus tareas no se pueden repetir
+            ocupadas = set()
+            if ci < 2:
+                for (ww, gg, q), ts in nuevo.items():
+                    if ww == w and gg == G and q not in FJ and ts[ci]: ocupadas.add(ts[ci])
+            nxt = {}
+            for (ult, sem, ws), (c0, prev) in est.items():
+                if ws != w: sem = tuple([frozenset()] * nF)
+                for combo in itertools.product(*[ops[p] for p in FJ]):
+                    reales = [t for t in combo if t and t != 'PRODUCT CARE']
+                    if len(reales) != len(set(reales)) or set(reales) & ocupadas: continue
+                    if any(t and t != 'PRODUCT CARE' and t in sem[i] for i, t in enumerate(combo)): continue
+                    c = c0 + (sum(coste_t(t, ult[i]) for i, t in enumerate(combo)) if ci < 2 else 0)
+                    c += sum(50 for i, t in enumerate(combo) if t is None and ops[FJ[i]] != [None])   # en blanco si no cuadra
+                    nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
+                    ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
+                    key = (nu, ns, w)
+                    if key not in nxt or c < nxt[key][0]: nxt[key] = (c, (prev, (w, ci, combo)))
+            est = nxt
+        c, nodo = min(est.values(), key=lambda x: x[0])
+        while nodo:
+            nodo, (w, ci, combo) = nodo
+            for p, t in zip(FJ, combo):
+                if t: nuevo.setdefault((w, G, p), [None] * NC)[ci] = t
+        print('PASO: rueda', G, FJ, 'coste', c)
+    for G, FJ in RUEDAS: rueda(G, FJ)
     asig = nuevo
     # cuentas
     cnt_g = collections.defaultdict(collections.Counter); jpc = {}; pc_horas = collections.Counter()
@@ -753,7 +763,6 @@ if PASO == '1':
             if t == 'PRODUCT CARE': pc_horas[p] += sum(5 if d in jpc.get(w, set()) else 8 for d in info_c[(w, g_, ci)][0][p])
     cnt_a = collections.defaultdict(collections.Counter)
     for (g_, p), c in cnt_g.items(): cnt_a[p].update(c)
-    print('PASO 1: coste rueda', coste_rueda)
 
 # ---------- escribir en CALENDARIO (columnas B = ciclo 1, C = ciclo 2)
 cal = wb['CALENDARIO']
