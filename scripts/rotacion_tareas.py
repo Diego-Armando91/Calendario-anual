@@ -545,6 +545,12 @@ for r in range(1, cal.max_row + 1):
     v = cal.cell(r, 4).value
     if isinstance(v, dt.datetime): fila_sem[r] = v.date()
 lunes2w = {l: i for i, (_, l) in enumerate(SEM)}
+# borrar tareas antiguas de B y C (si el origen ya traía una rotación, no deben quedar restos)
+for r in range(1, cal.max_row + 1):
+    if r in fila_sem: continue
+    for c in (2, 3):
+        v = cal.cell(r, c).value
+        if isinstance(v, str) and v.strip().upper() in TAREAS: cal.cell(r, c).value = None
 cur = None; escritas = 0; usadas = set()
 BOLD = Font(name='Calibri', size=9, bold=True)
 for r in range(1, cal.max_row + 1):
