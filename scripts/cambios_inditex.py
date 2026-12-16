@@ -4,6 +4,8 @@ cambios.json: {"2026-11-30": ["00:00-08:00", "23:00-07:00"], "2026-12-01": [], .
 import sys, re, io, json, datetime as dt, collections, pdfplumber
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
+AMARILLO = '--amarillo' in sys.argv
+if AMARILLO: sys.argv.remove('--amarillo')   # marca en amarillo lo que se incorpora (falta en el PDF) y lista lo quitado
 IN, OUT, CJ = sys.argv[1:4]
 MES = ['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE']
 pg = pdfplumber.open(IN).pages[0]; H = float(pg.height)
@@ -40,9 +42,17 @@ def turnos(d):
     return [f"{sorted(l, key=lambda v: v['x0'])[0]['text']}-{sorted(l, key=lambda v: v['x0'])[-1]['text']}" for k, l in sorted(lines.items())]
 def horas(s):
     a, b = s.split('-'); ha = int(a[:2]) * 60 + int(a[3:]); hb = int(b[:2]) * 60 + int(b[3:])
-    return ((hb - ha) % 1440 or 1440) / 60
+    dur = ((hb - ha) % 1440 or 1440)
+    if dur == 495: dur = 480      # 06:45-15:00 / 07:45-16:00: los 15 min de descanso no cuentan (8 h, como Inditex)
+    return dur / 60
 ANT = {d: turnos(d) for d in cell}
 CAM = {dt.date.fromisoformat(k): v for k, v in json.load(open(CJ)).items()}
+def clave(x):
+    a, b = x.split('-'); ha = int(a[:2])
+    return ('M', int(b[:2]) in (15, 16)) if 5 <= ha <= 9 else x      # 06:45-15:00, 07:00-15:00, 07:45-16:00, 08:00-16:00 = mañana
+def igual(a, b): return len(a) == len(b) and all(clave(x) == clave(y) for x, y in zip(a, b))
+YA = sorted(d for d, l in CAM.items() if igual(ANT[d], l))       # el PDF ya tiene el turno solicitado
+if AMARILLO: CAM = {d: l for d, l in CAM.items() if d not in YA}
 NUE = {d: CAM.get(d, ANT[d]) for d in cell}
 def tot_mes(T, m): return sum(horas(s) for d, l in T.items() if d.month == m for s in l)
 fmt = lambda x: (f'{x:.2f}'.rstrip('0').rstrip('.'))
@@ -52,9 +62,20 @@ for d, l in sorted(CAM.items()):
     c.setFillColorRGB(1, 1, 1); c.rect(x0 - 0.15, H - top - 2 * LH - 0.4, cw + 0.3, 2 * LH + 0.4, stroke=0, fill=1)
     for i, s in enumerate(l):
         t = top + i * LH
-        c.setFillColorRGB(0.89804, 0.94118, 0.95294); c.rect(x0, H - t - LH, cw, LH, stroke=0, fill=1)
+        if AMARILLO: c.setFillColorRGB(1, 0.92, 0.23)
+        else: c.setFillColorRGB(0.89804, 0.94118, 0.95294)
+        c.rect(x0, H - t - LH, cw, LH, stroke=0, fill=1)
         c.setFillColorRGB(0, 0, 0); c.setFont('Helvetica', 3.45)
         c.drawCentredString(x0 + cw / 2, H - t - 2.29 - 2.75, s.replace('-', ' - '))
+    if AMARILLO and not l and ANT[d]:      # turno quitado: recuadro amarillo discontinuo
+        c.setStrokeColorRGB(0.95, 0.75, 0.0); c.setLineWidth(0.8); c.setDash(1.5, 1)
+        c.rect(x0 + 0.6, H - top - LH * len(ANT[d]) + 0.4, cw - 1.2, LH * len(ANT[d]) - 0.8, stroke=1, fill=0); c.setDash()
+if AMARILLO:   # leyenda abajo a la izquierda
+    y = H - 822; c.setFont('Helvetica', 7)
+    c.setFillColorRGB(1, 0.92, 0.23); c.rect(40, y, 16, 7, stroke=0, fill=1)
+    c.setFillColorRGB(0.25, 0.25, 0.25); c.drawString(60, y + 1.2, 'Turno incorporado: cambio solicitado que falta en el calendario actual')
+    c.setStrokeColorRGB(0.95, 0.75, 0.0); c.setLineWidth(0.8); c.setDash(1.5, 1); c.rect(40, y - 11, 16, 7, stroke=1, fill=0); c.setDash()
+    c.drawString(60, y - 9.8, 'Turno planificado que se quita por el cambio (queda libre)')
 # horas del mes y del año
 def texto(wd, txt, size):
     col = wd['non_stroking_color']; col = col if isinstance(col, (list, tuple)) and len(col) == 3 else (0.4, 0.4, 0.4)
@@ -72,5 +93,6 @@ if sum(delta.values()): texto(wa, fmt(anual), wa['size'])
 c.showPage(); c.save(); buf.seek(0)
 base = PdfReader(IN); ov = PdfReader(buf); out = PdfWriter(); p = base.pages[0]; p.merge_page(ov.pages[0]); out.add_page(p)
 with open(OUT, 'wb') as f: out.write(f)
+print('ya estaban en el PDF:', [str(d) for d in YA])
 for d in sorted(CAM): print(d, d.strftime('%a'), ANT[d], '->', CAM[d])
 print('horas anuales:', wa['text'], '->', fmt(anual)); print({MES[m-1]: (hdr[m]['text'], fmt(NUEVO[m]), delta[m]) for m in sorted({d.month for d in CAM})})
