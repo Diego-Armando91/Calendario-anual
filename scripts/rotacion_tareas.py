@@ -165,11 +165,12 @@ def resolver(seed):
                 for p, t in fijo.items(): resto_t.remove(t)
                 resto_p = [p for p in gentes if p not in fijo]
                 rnd.shuffle(resto_p)
-                completo = {p: len(pres[p]) == len(CICLOS[ci]) for p in gentes}
+                activos = set().union(*pres.values())   # días del ciclo en que trabaja alguien del turno (sin festivos ni cierres)
+                completo = {p: pres[p] >= activos for p in gentes}
                 def coste(p, t):
                     key = (grupo, p)
                     c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
-                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 400
+                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 5000
                     if t in previo[p]: c += 600
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
