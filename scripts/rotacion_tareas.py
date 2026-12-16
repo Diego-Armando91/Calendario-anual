@@ -84,6 +84,7 @@ for r, lunes in SEM:
 # ---------- manda lo que se VE en CALENDARIO: cada fórmula se evalúa (aunque apunte a otra semana de XPD)
 # y se cuentan los nombres escritos a mano y las celdas borradas
 CAMBIOS_MANO = []
+VAC_SEM = set()   # (semana, grupo) con una nota 'X VACACIONES' en la hoja CALENDARIO
 def leer_calendario_visible():
     cal = wb['CALENDARIO']
     pat_f = re.compile(r'XPD!([A-Z]+)(\d+)="(\w+)","([^"]*)"')
@@ -107,6 +108,8 @@ def leer_calendario_visible():
         if isinstance(v4, dt.datetime): cur = lunes2w.get(v4.date()); sec = None; continue
         if cur is None: continue
         if isinstance(v4, str) and v4.strip().upper() in SEC: sec = SEC[v4.strip().upper()]; continue
+        if isinstance(v4, str) and 'VACACIONES' in v4.upper():
+            VAC_SEM.add((cur, GRUPO.get(sec) if sec else None)); continue
         celdas = [(c, cal.cell(r, c).value) for c in range(4, 11)]
         ms = [pat_f.search(v) for c, v in celdas if isinstance(v, str) and v.startswith('=')]
         code = next((m.group(3) for m in ms if m), sec)
@@ -158,6 +161,16 @@ def finde_semana(w):
 def descolgado(w, p, ds_ciclo, activos):
     """en la prueba con fin de semana: quien va 1 solo día a un ciclo y además trabaja el finde se queda sin tarea en ese ciclo"""
     return FINDE and len(ds_ciclo) == 1 and len(activos) > 1 and any(p in v for v in finde_semana(w).values())
+
+FDS_W = float(os.environ.get('FDS_W', '100000'))   # repetir la tarea del finde al arrancar la semana siguiente
+def fds_exento(w, g):
+    """paso del finde de la semana w al primer ciclo de w+1: se permite repetir en verano o cubriendo vacaciones"""
+    if w + 1 >= len(SEM): return True
+    lun = SEM[w + 1][1]
+    if dt.date(lun.year, 7, 1) <= lun <= dt.date(lun.year, 9, 3): return True
+    return any((ww, gg) in VAC_SEM for ww in (w, w + 1) for gg in (g, None))
+def fds_pen(w, g):
+    return PESOS['g_ult'] if fds_exento(w, g) else FDS_W
 
 def solo_finde(w, p):
     """trabaja el finde sin coincidir con nadie de su turno (allí hará varios)"""
@@ -326,6 +339,10 @@ def resolver(seed):
                         for d, (ww, tt) in enumerate(reversed(hist[p][-VENTANA:]), 1):
                             if tt == t and (d == 1 or w - ww <= 2): c += dist_pen(d, PESOS['g_ult'], PESOS['g_mismo'], PESOS['g_var'])
                     if FINDE and t == 'VARIOS' and solo_finde(w, p): c += 100000   # el finde hará varios
+                    if FINDE and w > 0 and (ci == 0 or not (asig.get((w, grupo, p)) or [None])[0]):   # primer ciclo tras el finde
+                        for gg in ('MAÑANA', 'TARDE'):
+                            a_ = asig.get((w - 1, gg, p))
+                            if a_ and a_[2] == t: c += fds_pen(w - 1, gg)
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
                     if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
@@ -439,6 +456,9 @@ def mejorar(asig, cnt_g, seed):
             ww, cc, gg = l[j]
             if (abs(j - i) > 1 and abs(ww - w) > 2) or asig[(ww, gg, p)][cc] != t: continue
             if ww == w: c += 10 ** 6                      # misma semana: prohibido
+            elif abs(j - i) == 1 and FINDE and ((cc == 2 and ww == w - 1) or (ci == 2 and ww == w + 1)):
+                wf, gf = (ww, gg) if cc == 2 else (w, g)
+                c += fds_pen(wf, gf)                      # finde -> arranque de la semana siguiente
             else: c += dist_pen(abs(j - i), PESOS['rep'], PESOS['mismo'], PESOS['var']) * prio(p)
         return c
     def extra(w, g, ci, p, t):
@@ -493,6 +513,10 @@ def reparar(asig, cnt_g):
                     for p, t in zip(ps, perm):
                         if t in IMPORTANTES and uno_dia(w, g, ci, p): c += 10 ** 8     # esta manda más que no repetir
                         if t != antes[(ci, p)]: c += 1
+                        if w > 0 and (ci == 0 or not asig[(w, g, p)][0]):
+                            for gg in ('MAÑANA', 'TARDE'):
+                                a_ = asig.get((w - 1, gg, p))
+                                if a_ and a_[2] == t: c += fds_pen(w - 1, gg)
                 if mejor is None or c < mejor[0]: mejor = (c, combo)
             for (ci, ps, ts, _), perm in zip(opciones, mejor[1]):
                 for p, t in zip(ps, perm):
@@ -731,6 +755,7 @@ if FINDE:
     for j, l in enumerate(['PRUEBA CON FIN DE SEMANA (columna K y hoja MAPA DE CICLOS):',
                            'El fin de semana de mañana y tarde también lleva tarea y cuenta en el anual: 1 persona -> Varios; 2 -> Varios y Carga.',
                            'La tarea del finde no repite la de entre semana de esa misma semana.',
+                           'Tras el finde, el primer ciclo de la semana siguiente no arranca con la misma tarea (se permite en verano, 1-jul a 3-sep, o cubriendo vacaciones).',
                            'Quien va 1 solo día a un ciclo (1 o 2) no lleva tarea importante (Encajado 2, RFID o en blanco); si además trabaja el finde, ese ciclo queda en blanco.',
                            'MAPA DE CICLOS: Tarea 1 y Tarea 2 de cada semana; la del finde siempre en Tarea 2; si hay tres, no se apunta la del ciclo de 1 día.'], i + 2):
         ws.cell(j, 1, l).alignment = Alignment(wrap_text=True)

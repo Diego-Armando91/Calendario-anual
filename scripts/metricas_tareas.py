@@ -72,5 +72,11 @@ def metricas(g):
             v = [x[t] for (gg, q), x in pct.items() if gg == G]
             rng[(G, t)] = (max(v) - min(v), min(v), max(v))
     jw = sorted(w for (w, gr), p in g['PLAN_PC'].items() if gr == 'MAÑANA' and p == 'JUANMA')
+    fds = []      # finde -> primer ciclo de la semana siguiente con la misma tarea: (lunes, persona, tarea, exento)
+    if 'fds_exento' in g:
+        for p, l in seq.items():
+            for a, b in zip(l, l[1:]):
+                if a[1] == 2 and b[0] == a[0] + 1 and a[2] == b[2]:
+                    fds.append((SEM[b[0]][1], nice(p), a[2].lower(), g['fds_exento'](a[0], a[3])))
     return dict(finde=sum(1 for ts in asig.values() if len(ts) > 2 and ts[2]), rep=rep, samec=samec, reps=sorted(reps), same=same, var=var, uno=uno, menor=menor, pct=pct, dias=dias, pc=pc,
-                rng=rng, nice=nice, prio=g['prio'], jpc=(len(jw), sum(1 for a, b in zip(jw, jw[1:]) if b == a + 1)))
+                rng=rng, fds=sorted(fds), nice=nice, prio=g['prio'], jpc=(len(jw), sum(1 for a, b in zip(jw, jw[1:]) if b == a + 1)))
