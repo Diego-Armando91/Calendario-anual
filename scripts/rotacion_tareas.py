@@ -655,7 +655,7 @@ print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 # ---------- PASO 1 (prueba por partes): solo product care para todos + rotación limpia de Juanma (central) y Chema en la mañana
 PASO = os.environ.get('PASO', '')
 PASO_N = PASO
-if PASO in ('1', '2', '3'):
+if PASO in ('1', '2', '3', '4'):
     FIJOS_M = ['JUANMA', 'CHEMA']
     ORDEN_T = ['VARIOS', 'CARGA', 'ENCAJADO']          # el orden de la rueda
     nuevo = {}
@@ -685,7 +685,7 @@ if PASO in ('1', '2', '3'):
                 info_c[(w, grupo, ci)] = (pres, lst, activos, uno)
     # 2) ruedas limpias de los fijos (programación dinámica sobre sus ciclos, también el finde en mañana y tarde)
     RUEDAS = [('MAÑANA', ['JUANMA', 'CHEMA']), ('NOCHE', ['ARMANDO', 'RUBEN S', 'JUANMA V']),
-              ('TARDE', ['MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'])][:int(PASO_N)]
+              ('TARDE', ['MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'])][:min(int(PASO_N), 3)]
     def coste_t(t, ult):
         if t is None or t == 'PRODUCT CARE': return 0
         c = 0
@@ -707,7 +707,8 @@ if PASO in ('1', '2', '3'):
             if ci == 2:
                 fs = finde_semana(w)[G]; n = max(sum(1 for p in fs if d in fs[p]) for d in (5, 6))
                 base = ['VARIOS'] if n <= 1 else ['VARIOS', 'CARGA']
-                for p in FJ: res[p] = base if p in fs else [None]
+                ya = {(nuevo.get((w, G, q)) or [None] * NC)[2] for q in fs if q not in FJ} - {None}
+                for p in FJ: res[p] = ([t for t in base if t not in ya] + [None]) if p in fs else [None]
                 return res
             pres, lst, activos, uno = info_c[(w, G, ci)]
             for p in FJ:
@@ -724,7 +725,7 @@ if PASO in ('1', '2', '3'):
             ops = opciones(w, ci)
             # los que no son fijos y ya tienen tarea fija en este ciclo (PC): sus tareas no se pueden repetir
             ocupadas = set()
-            if ci < 2:
+            if True:
                 for (ww, gg, q), ts in nuevo.items():
                     if ww == w and gg == G and q not in FJ and ts[ci]: ocupadas.add(ts[ci])
             nxt = {}
@@ -747,7 +748,125 @@ if PASO in ('1', '2', '3'):
             for p, t in zip(FJ, combo):
                 if t: nuevo.setdefault((w, G, p), [None] * NC)[ci] = t
         print('PASO: rueda', G, FJ, 'coste', c)
-    for G, FJ in RUEDAS: rueda(G, FJ)
+    ROT_PRIMERO = int(PASO_N) >= 4 and os.environ.get('ROT_PRIMERO', '1') == '1'
+    if not ROT_PRIMERO:
+        for G, FJ in RUEDAS: rueda(G, FJ)
+
+    # 3) paso 4: Bea y Denia, una sola rueda que las sigue al cambiar de mañana a tarde
+    def rueda_rot(FJ):
+        def grp(w, p):
+            for gg, gente in grupos_semana(w).items():
+                if p in gente: return gg
+            return None
+        slots = []
+        for w in range(len(SEM)):
+            for ci in (0, 1):
+                if any((w, grp(w, p), ci) in info_c and p in info_c[(w, grp(w, p), ci)][0] for p in FJ): slots.append((w, ci))
+            if FINDE and any(p in finde_semana(w).get(grp(w, p), {}) for p in FJ if grp(w, p) in ('MAÑANA', 'TARDE')):
+                slots.append((w, 2))
+        def opciones(w, ci):
+            res = {}
+            for p in FJ:
+                G = grp(w, p)
+                if ci == 2:
+                    fs = finde_semana(w).get(G, {}) if G in ('MAÑANA', 'TARDE') else {}
+                    if p not in fs: res[p] = [None]; continue
+                    if any((nuevo.get((w, G, q)) or [None] * NC)[2] for q in fs if q not in FJ):
+                        res[p] = [None]; continue      # ese finde ya lo cubre un fijo
+                    n = max(sum(1 for q in fs if d in fs[q]) for d in (5, 6))
+                    res[p] = ['VARIOS'] if n <= 1 else ['VARIOS', 'CARGA']; continue
+                k = (w, G, ci)
+                if k not in info_c or p not in info_c[k][0]: res[p] = [None]; continue
+                pres, lst, activos, uno = info_c[k]
+                fijo = (nuevo.get((w, G, p)) or [None] * NC)[ci]
+                if fijo: res[p] = [fijo]; continue
+                ocup = {(nuevo.get((w, G, q)) or [None] * NC)[ci] for q in pres if q not in FJ} - {None}
+                ts = sorted(set(lst) - ocup, key=lambda t: TAREAS.index(t))
+                if uno[p]: ts = [t for t in ts if t not in IMPORTANTES]
+                res[p] = ts + [None]
+            return res
+        nF = len(FJ)
+        est = {(tuple([None] * nF), tuple([frozenset()] * nF), -1): (0, None)}
+        for (w, ci) in slots:
+            ops = opciones(w, ci); gs = [grp(w, p) for p in FJ]
+            nxt = {}
+            for (ult, sem, ws), (c0, prev) in est.items():
+                if ws != w: sem = tuple([frozenset()] * nF)
+                for combo in itertools.product(*[ops[p] for p in FJ]):
+                    if ci < 2 and gs[0] == gs[1] and combo[0] and combo[0] == combo[1] and combo[0] != 'PRODUCT CARE': continue
+                    if ci == 2 and gs[0] == gs[1] and combo[0] and combo[0] == combo[1]: continue
+                    if any(t and t != 'PRODUCT CARE' and t in sem[i] for i, t in enumerate(combo)): continue
+                    c = c0 + (sum(coste_t(t, ult[i]) for i, t in enumerate(combo)) if ci < 2 else 0)
+                    c += sum(60 for i, t in enumerate(combo) if t is None and ops[FJ[i]] != [None])
+                    nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
+                    ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
+                    key = (nu, ns, w)
+                    if key not in nxt or c < nxt[key][0]: nxt[key] = (c, (prev, (w, ci, combo)))
+            est = nxt
+        c, nodo = min(est.values(), key=lambda x: x[0])
+        while nodo:
+            nodo, (w, ci, combo) = nodo
+            for p, t in zip(FJ, combo):
+                if t: nuevo.setdefault((w, grp(w, p), p), [None] * NC)[ci] = t
+        print('PASO: rueda rotativa', FJ, 'coste', c)
+    if int(PASO_N) >= 4: rueda_rot(['BEA', 'DENIA'])
+    if ROT_PRIMERO:
+        for G, FJ in RUEDAS: rueda(G, FJ)
+
+    # 4) que no quede una tarea sin hacer con alguien en blanco: cadenas de cambio sin crear repeticiones
+    def t_de(w, G, q, ci): return (nuevo.get((w, G, q)) or [None] * NC)[ci]
+    def vale(q, w, G, ci, t, quitar=None):
+        if t is None: return True
+        pres, lst, activos, uno = info_c[(w, G, ci)]
+        if uno[q] and t in IMPORTANTES: return False
+        if t == 'PRODUCT CARE': return False
+        semana = {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC) if (gg, c) != (G, ci)} - {None}
+        if t in semana: return False
+        seq = sorted((ww, c, gg) for (ww, gg, qq), ts in nuevo.items() if qq == q for c in (0, 1) if ts[c] and ts[c] != 'PRODUCT CARE' and (ww, c) != (w, ci))
+        ant = [x for x in seq if (x[0], x[1]) < (w, ci)]; sig = [x for x in seq if (x[0], x[1]) > (w, ci)]
+        if ant and t_de(ant[-1][0], ant[-1][2], q, ant[-1][1]) == t: return False
+        if sig and t_de(sig[0][0], sig[0][2], q, sig[0][1]) == t: return False
+        return True
+    YA = {'BEA', 'DENIA', 'JUANMA', 'CHEMA', 'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'}
+    if int(PASO_N) >= 4:
+        arregl = 0; quedan = []
+        for (w, G, ci), (pres, lst, activos, uno) in sorted(info_c.items(), key=lambda x: (x[0][0], x[0][2])):
+            if G == 'NOCHE': continue
+            for _ in range(3):
+                hechas = [t_de(w, G, q, ci) for q in pres]
+                falta = [t for t in lst if t not in hechas]
+                blancos = [q for q in pres if not t_de(w, G, q, ci) and q in YA]
+                if not falta or not blancos: break
+                hecho = False
+                for u in falta:
+                    for b in blancos:
+                        if vale(b, w, G, ci, u):
+                            nuevo.setdefault((w, G, b), [None] * NC)[ci] = u; hecho = True; break
+                        for q in pres:           # b coge la de q y q coge la que falta
+                            tq = t_de(w, G, q, ci)
+                            if q == b or q not in YA or not tq or tq == 'PRODUCT CARE': continue
+                            if vale(b, w, G, ci, tq) and vale(q, w, G, ci, u):
+                                nuevo[(w, G, q)][ci] = u; nuevo.setdefault((w, G, b), [None] * NC)[ci] = tq; hecho = True; break
+                        if hecho: break
+                        for q in pres:           # cadena de 3: b coge la de q, q la de r, r la que falta
+                            tq = t_de(w, G, q, ci)
+                            if q == b or q not in YA or not tq or tq == 'PRODUCT CARE' or not vale(b, w, G, ci, tq): continue
+                            for r in pres:
+                                tr = t_de(w, G, r, ci)
+                                if r in (b, q) or r not in YA or not tr or tr == 'PRODUCT CARE': continue
+                                if vale(q, w, G, ci, tr) and vale(r, w, G, ci, u):
+                                    nuevo[(w, G, r)][ci] = u; nuevo[(w, G, q)][ci] = tr
+                                    nuevo.setdefault((w, G, b), [None] * NC)[ci] = tq; hecho = True; break
+                            if hecho: break
+                        if hecho: break
+                    if hecho: break
+                if not hecho: break
+                arregl += 1
+            hechas = [t_de(w, G, q, ci) for q in pres]
+            falta = [t for t in lst if t not in hechas]; blancos = [q for q in pres if not t_de(w, G, q, ci) and q in YA]
+            if falta and any(q in ('BEA', 'DENIA') for q in blancos): quedan.append((SEM[w][1], G, ci, falta, blancos))
+        print('PASO: huecos arreglados', arregl, 'quedan', len(quedan))
+        for x in quedan: print('   queda', x)
     asig = nuevo
     # cuentas
     cnt_g = collections.defaultdict(collections.Counter); jpc = {}; pc_horas = collections.Counter()
