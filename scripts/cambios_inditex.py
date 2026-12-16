@@ -4,6 +4,8 @@ cambios.json: {"2026-11-30": ["00:00-08:00", "23:00-07:00"], "2026-12-01": [], .
 import sys, re, io, json, datetime as dt, collections, pdfplumber
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
+RECONTAR = '--recontar' in sys.argv
+if RECONTAR: sys.argv.remove('--recontar')   # horas de cada mes = suma de todas sus franjas (no la diferencia sobre la cabecera)
 AMARILLO = '--amarillo' in sys.argv
 if AMARILLO: sys.argv.remove('--amarillo')   # marca en amarillo lo que se incorpora (falta en el PDF) y lista lo quitado
 IN, OUT, CJ = sys.argv[1:4]
@@ -85,11 +87,16 @@ def texto(wd, txt, size):
 num = lambda wd: float(wd['text'])
 delta = {m: sum(horas(x) for d in CAM if d.month == m for x in NUE[d]) - sum(horas(x) for d in CAM if d.month == m for x in ANT[d]) for m in range(1, 13)}
 NUEVO = {m: num(hdr[m]) + delta[m] for m in hdr}
-for m in {d.month for d in CAM}:
-    if delta[m]: texto(hdr[m], fmt(NUEVO[m]), hdr[m]['size'])
+if RECONTAR:
+    NUEVO = {m: tot_mes(NUE, m) for m in hdr}
+    for m in hdr:
+        if fmt(NUEVO[m]) != hdr[m]['text']: texto(hdr[m], fmt(NUEVO[m]), hdr[m]['size'])
+else:
+    for m in {d.month for d in CAM}:
+        if delta[m]: texto(hdr[m], fmt(NUEVO[m]), hdr[m]['size'])
 ia = [i for i, w in enumerate(words) if w['text'] == 'Anuales:'][0]; wa = words[ia + 1]
-anual = num(wa) + sum(delta.values())
-if sum(delta.values()): texto(wa, fmt(anual), wa['size'])
+anual = sum(NUEVO.values()) if RECONTAR else num(wa) + sum(delta.values())
+if fmt(anual) != wa['text']: texto(wa, fmt(anual), wa['size'])
 c.showPage(); c.save(); buf.seek(0)
 base = PdfReader(IN); ov = PdfReader(buf); out = PdfWriter(); p = base.pages[0]; p.merge_page(ov.pages[0]); out.add_page(p)
 with open(OUT, 'wb') as f: out.write(f)
