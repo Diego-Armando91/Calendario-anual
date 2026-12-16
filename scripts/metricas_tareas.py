@@ -3,8 +3,8 @@ import sys, runpy, io, contextlib, collections
 GRUPOS = ('MAÑANA', 'TARDE', 'NOCHE')
 TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'ENCAJADO 2', 'PRODUCT CARE']
 
-def correr(src, out, modo, semillas='60'):
-    sys.argv = ['x', src, out, semillas, modo]
+def correr(src, out, modo, semillas='60', finde=False):
+    sys.argv = ['x', src, out, semillas, modo] + (['finde'] if finde else [])
     with contextlib.redirect_stdout(io.StringIO()): g = runpy.run_path('rotacion_tareas.py')
     return g
 
@@ -13,7 +13,8 @@ def metricas(g):
     seq = collections.defaultdict(list); rep = collections.Counter(); samec = collections.Counter(); reps = []
     same = 0
     for (w, gr, p), ts in asig.items():
-        if ts[0] and ts[0] == ts[1] and ts[0] != 'PRODUCT CARE': same += 1
+        tt = [t for t in ts if t and t != 'PRODUCT CARE']
+        if len(tt) != len(set(tt)): same += 1
         for ci, t in enumerate(ts):
             if not t: continue
             seq[p].append((w, ci, t, gr))
@@ -37,23 +38,28 @@ def metricas(g):
     uno = menor = 0
     for (w, gr, ci), pres in SLOT.items():
         act = set().union(*pres.values())
+        if ci == 2: continue
         full = [p for p in pres if pres[p] >= act]; part = [p for p in pres if p not in full]
         for p, ds in pres.items():
-            if ci == 0 and len(ds) == 1 and len(act) > 1 and asig[(w, gr, p)][0] in IMP: uno += 1
+            if ci < 2 and (ci == 0 or g['FINDE']) and len(ds) == 1 and len(act) > 1 and asig[(w, gr, p)][ci] in IMP: uno += 1
         if any(asig[(w, gr, p)][ci] not in IMP for p in full) and any(asig[(w, gr, p)][ci] in IMP for p in part): menor += 1
     pct = {}; dias = {}
     for (gg, p), c in cnt_g.items():
         tot = sum(c.values())
         if tot >= 40: pct[(gg, p)] = {t: 100 * c[t] / tot for t in TAREAS}; dias[(gg, p)] = tot
     # Product care en días (tarde: también horas) frente a lo que toca por días en el turno
+    lab = collections.Counter()      # días de lunes a viernes en cada turno (el PC solo es entre semana)
+    for w in range(len(SEM)):
+        for G, gente in g['grupos_semana'](w).items():
+            for p, ds in gente.items(): lab[(G, p)] += len(ds)
     pc = {}
     for G in GRUPOS:
         gente = [(p, c) for (gg, p), c in cnt_g.items() if gg == G]
-        totpc = sum(c['PRODUCT CARE'] for p, c in gente); totd = sum(sum(c.values()) for p, c in gente)
+        totpc = sum(c['PRODUCT CARE'] for p, c in gente); totd = sum(lab[(G, p)] for p, c in gente)
         toth = sum(g['pc_horas'].values()) if G == 'TARDE' else 0
         for p, c in gente:
-            d = sum(c.values())
-            if d < 40: continue
+            if sum(c.values()) < 40: continue
+            d = lab[(G, p)]
             pc[(G, p)] = dict(dias=c['PRODUCT CARE'], justo=totpc * d / totd,
                               horas=g['pc_horas'][p] if G == 'TARDE' else None, justo_h=toth * d / totd if G == 'TARDE' else None)
     rng = {}
@@ -62,5 +68,5 @@ def metricas(g):
             v = [x[t] for (gg, q), x in pct.items() if gg == G]
             rng[(G, t)] = (max(v) - min(v), min(v), max(v))
     jw = sorted(w for (w, gr), p in g['PLAN_PC'].items() if gr == 'MAÑANA' and p == 'JUANMA')
-    return dict(rep=rep, samec=samec, reps=sorted(reps), same=same, var=var, uno=uno, menor=menor, pct=pct, dias=dias, pc=pc,
+    return dict(finde=sum(1 for ts in asig.values() if len(ts) > 2 and ts[2]), rep=rep, samec=samec, reps=sorted(reps), same=same, var=var, uno=uno, menor=menor, pct=pct, dias=dias, pc=pc,
                 rng=rng, nice=nice, prio=g['prio'], jpc=(len(jw), sum(1 for a, b in zip(jw, jw[1:]) if b == a + 1)))

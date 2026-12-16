@@ -27,11 +27,14 @@ from openpyxl.utils import get_column_letter, column_index_from_string
 SRC, OUT = sys.argv[1], sys.argv[2]
 SEED_TRIES = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 MODO = sys.argv[4] if len(sys.argv) > 4 else 'anual'      # 'anual': manda el reparto del año; 'norepetir': manda no repetir
+FINDE = len(sys.argv) > 5 and sys.argv[5] == 'finde'      # prueba: también tareas el fin de semana (mañana y tarde), columna K
+NC = 3 if FINDE else 2                                     # tareas por semana y turno: ciclo 1, ciclo 2 (y fin de semana)
 # rep: misma tarea en el ciclo siguiente; mismo: dos ciclos después (≈ mismo ciclo de la semana anterior);
 # var: 3 a 5 ciclos después (dentro de 2–3 semanas), para que en ese tiempo se pase por todas las tareas
 PESOS = {'anual': dict(rep=6, mismo=3, var=0.4, iters=600000, g_ult=60, g_mismo=25, g_var=4),
          'norepetir': dict(rep=400, mismo=60, var=8, iters=600000, g_ult=100000, g_mismo=3000, g_var=200),
          'fijos': dict(rep=12, mismo=5, var=0.8, iters=900000, g_ult=60, g_mismo=25, g_var=4)}[MODO]
+if FINDE: PESOS.update(rep=PESOS['rep'] * 2.5, g_ult=PESOS['g_ult'] * 2.5)   # con finde hay más varios: se castiga más repetir
 VENTANA = 5        # ciclos hacia atrás/adelante que se miran para la variedad (≈ 2–3 semanas)
 def dist_pen(d, a, b, c):
     return a if d == 1 else b if d == 2 else c if d <= VENTANA else 0
@@ -88,6 +91,26 @@ def grupos_semana(w):
         for G, ds in porg.items(): g[G][p] = ds
     return g
 
+def finde_semana(w):
+    """grupo -> {persona: días de fin de semana (5 sábado, 6 domingo)}; solo mañana y tarde"""
+    g = collections.defaultdict(dict)
+    if not FINDE: return g
+    for p, dias in trabajo[w].items():
+        for k in (5, 6):
+            c = dias.get(k)
+            if c in GRUPO and GRUPO[c] in ('MAÑANA', 'TARDE'): g[GRUPO[c]].setdefault(p, set()).add(k)
+    return g
+
+def descolgado(w, p, ds_ciclo, activos):
+    """en la prueba con fin de semana: quien va 1 solo día a un ciclo y además trabaja el finde se queda sin tarea en ese ciclo"""
+    return FINDE and len(ds_ciclo) == 1 and len(activos) > 1 and any(p in v for v in finde_semana(w).values())
+
+def solo_finde(w, p):
+    """trabaja el finde sin coincidir con nadie de su turno (allí hará varios)"""
+    for g, pres in finde_semana(w).items():
+        if p in pres: return max(sum(1 for q in pres if d in pres[q]) for d in (5, 6)) <= 1
+    return False
+
 def candidatos_pc(gente):
     """Quién puede llevar el Product care: alguien de 5 días; si no hay, alguien de L-M-J-V (está en los dos ciclos);
     si no, quien más días tenga estando en los dos ciclos. Si nadie está en los dos ciclos, no se fuerza PC."""
@@ -121,6 +144,8 @@ def plan_pc(seed=0):
             info = []
             for dias in CICLOS:
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                act0 = set().union(*pres.values()) if pres else set()
+                pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
             if any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info):
@@ -204,6 +229,8 @@ def resolver(seed):
             info = []
             for ci, dias in enumerate(CICLOS):
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                act0 = set().union(*pres.values()) if pres else set()
+                pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
             # Product care de la semana
@@ -219,9 +246,11 @@ def resolver(seed):
                 if not pres: continue
                 gentes = list(pres); lst = tareas_para(n, len(gentes))
                 activos = set().union(*pres.values())   # días del ciclo en que trabaja alguien del turno (sin festivos ni cierres)
-                uno = {p: ci == 0 and len(pres[p]) == 1 and len(activos) > 1 for p in gentes}   # viene 1 día al ciclo 1: nada importante
+                uno = {p: (ci == 0 or FINDE) and len(pres[p]) == 1 and len(activos) > 1 for p in gentes}   # viene 1 día al ciclo (1; con finde, cualquiera): nada importante
                 elig = sum(1 for p in gentes if not uno[p])
                 imp = [t for t in lst if t in IMPORTANTES]
+                if pc in pres and 'PRODUCT CARE' in imp and 'ENCAJADO' in imp:   # el PC cruza toda la semana: antes se quita el encajado
+                    imp.remove('PRODUCT CARE'); imp.insert(imp.index('ENCAJADO'), 'PRODUCT CARE')
                 while len(imp) > elig:                    # no hay bastantes para las importantes: la menos prioritaria se absorbe
                     t = imp.pop(); i = lst.index(t); lst[i] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
                 if 'PRODUCT CARE' in lst and pc not in pres:     # nadie válido para el PC: no se fuerza
@@ -238,10 +267,11 @@ def resolver(seed):
                 def coste(p, t):
                     key = (grupo, p)
                     c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
-                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 100000
+                    if t != 'PRODUCT CARE' and any(t in asig.get((w, gg, p), ()) for gg in ('MAÑANA', 'TARDE', 'NOCHE')): c += 100000
                     if t != 'PRODUCT CARE':        # variedad: no repetir en el ciclo siguiente, ni en las 2–3 semanas siguientes
                         for d, (ww, tt) in enumerate(reversed(hist[p][-VENTANA:]), 1):
                             if tt == t and (d == 1 or w - ww <= 2): c += dist_pen(d, PESOS['g_ult'], PESOS['g_mismo'], PESOS['g_var'])
+                    if FINDE and t == 'VARIOS' and solo_finde(w, p): c += 100000   # el finde hará varios
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
                     if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
@@ -254,7 +284,7 @@ def resolver(seed):
                     if mejor is None or s < mejor[0]: mejor = (s, perm)
                 elec = dict(fijo); elec.update(zip(resto_p, mejor[1]))
                 for p, t in elec.items():
-                    asig.setdefault((w, grupo, p), [None, None])[ci] = t
+                    asig.setdefault((w, grupo, p), [None] * NC)[ci] = t
                     nd = len(pres[p])
                     cnt_g[(grupo, p)][t] += nd; cnt_a[p][t] += nd; tot_g[(grupo, p)] += nd; tot_a[p] += nd
                     ahora[p].add(t); hist[p].append((w, t))
@@ -262,6 +292,27 @@ def resolver(seed):
                         if grupo == 'MAÑANA' and p == 'JUANMA': jpc.setdefault(w, set()).update(pres[p])
                         if grupo == 'TARDE':
                             pc_horas[p] += sum(5 if d in jpc.get(w, set()) else 8 for d in pres[p])
+        # fin de semana (prueba): 1 persona -> varios; 2 -> varios y carga; no repetir la tarea de entre semana
+        for grupo, pres in finde_semana(w).items():
+            n = max(sum(1 for p in pres if d in pres[p]) for d in (5, 6))
+            gentes = list(pres); rnd.shuffle(gentes)
+            if n <= 1: elec = {p: 'VARIOS' for p in gentes}
+            else:
+                lst = ['VARIOS', 'CARGA', 'ENCAJADO', 'ENCAJADO 2', 'RFID'][:max(n, len(gentes))]
+                def coste_f(p, t):
+                    key = (grupo, p)
+                    c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
+                    if any(t in asig.get((w, gg, p), ()) for gg in ('MAÑANA', 'TARDE', 'NOCHE')): c += 100000
+                    for d, (ww, tt) in enumerate(reversed(hist[p][-VENTANA:]), 1):
+                        if tt == t and (d == 1 or w - ww <= 2): c += dist_pen(d, PESOS['g_ult'], PESOS['g_mismo'], PESOS['g_var'])
+                    return c * prio(p)
+                mejor = min(itertools.permutations(lst, len(gentes)), key=lambda perm: sum(coste_f(p, t) for p, t in zip(gentes, perm)))
+                elec = dict(zip(gentes, mejor))
+            for p, t in elec.items():
+                asig.setdefault((w, grupo, p), [None] * NC)[2] = t
+                nd = len(pres[p])
+                cnt_g[(grupo, p)][t] += nd; cnt_a[p][t] += nd; tot_g[(grupo, p)] += nd; tot_a[p] += nd
+                ahora[p].add(t); hist[p].append((w, t))
         previo = ahora
     return asig, cnt_g, cnt_a, pc_horas, jpc
 
@@ -294,11 +345,17 @@ for w in range(len(SEM)):
     for grupo, gente in grupos_semana(w).items():
         for ci, dias in enumerate(CICLOS):
             pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+            act0 = set().union(*pres.values()) if pres else set()
+            pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0) and (w, grupo, p) in asig and asig[(w, grupo, p)][ci]}
             if pres: SLOT[(w, grupo, ci)] = pres
+    for grupo, pres in finde_semana(w).items():
+        if any(sum(1 for p in pres if d in pres[p]) >= 2 for d in (5, 6)): SLOT[(w, grupo, 2)] = pres   # finde con 2: varios/carga
 def uno_dia(w, g, ci, p):
+    if ci == 2: return False
     pres = SLOT[(w, g, ci)]; act = set().union(*pres.values())
-    return ci == 0 and len(pres[p]) == 1 and len(act) > 1
+    return (ci == 0 or FINDE) and len(pres[p]) == 1 and len(act) > 1
 def parcial(w, g, ci, p):
+    if ci == 2: return False
     pres = SLOT[(w, g, ci)]; return pres[p] < set().union(*pres.values())
 def mejorar(asig, cnt_g, seed):
     rnd = random.Random(seed)
@@ -331,7 +388,7 @@ def mejorar(asig, cnt_g, seed):
         return c
     def extra(w, g, ci, p, t):
         c = 0
-        if t in IMPORTANTES and uno_dia(w, g, ci, p): c += 10 ** 6
+        if t in IMPORTANTES and uno_dia(w, g, ci, p): c += 10 ** 8      # manda más que no repetir en la semana
         if t in IMPORTANTES and parcial(w, g, ci, p): c += 2
         return c
     slots = [k for k, v in SLOT.items() if len(v) >= 2]
@@ -352,6 +409,44 @@ def mejorar(asig, cnt_g, seed):
         else: aplicar(p, q, dp, dq, tq, tp)
     return mejoras
 print('intercambios aceptados', mejorar(asig, cnt_g, seed))
+
+def reparar(asig, cnt_g):
+    """semanas en que alguien repite tarea (p. ej. varios entre semana y el finde): se prueban juntas todas las combinaciones
+    de los dos ciclos de ese turno y se queda la que no repite y cambia menos cosas"""
+    arregladas = 0
+    for w in range(len(SEM)):
+        for g in ('MAÑANA', 'TARDE', 'NOCHE'):
+            ks = [k for k in asig if k[0] == w and k[1] == g]
+            def dup(p):
+                ts = [t for gg in ('MAÑANA', 'TARDE', 'NOCHE') for t in asig.get((w, gg, p), ()) if t and t != 'PRODUCT CARE']
+                return len(ts) - len(set(ts))
+            if not any(dup(k[2]) for k in ks): continue
+            slots = [ci for ci in (0, 1) if (w, g, ci) in SLOT]
+            opciones = []
+            for ci in slots:
+                ps = [p for p in SLOT[(w, g, ci)] if asig[(w, g, p)][ci] != 'PRODUCT CARE']
+                ts = [asig[(w, g, p)][ci] for p in ps]
+                perms = list(set(itertools.permutations(ts)))[:5000]
+                opciones.append((ci, ps, ts, perms))
+            antes = {(ci, p): asig[(w, g, p)][ci] for ci, ps, ts, _ in opciones for p in ps}
+            mejor = None
+            for combo in itertools.islice(itertools.product(*[o[3] for o in opciones]), 200000):
+                for (ci, ps, ts, _), perm in zip(opciones, combo):
+                    for p, t in zip(ps, perm): asig[(w, g, p)][ci] = t
+                c = sum(dup(k[2]) for k in ks) * 10 ** 6
+                for (ci, ps, ts, _), perm in zip(opciones, combo):
+                    for p, t in zip(ps, perm):
+                        if t in IMPORTANTES and uno_dia(w, g, ci, p): c += 10 ** 8     # esta manda más que no repetir
+                        if t != antes[(ci, p)]: c += 1
+                if mejor is None or c < mejor[0]: mejor = (c, combo)
+            for (ci, ps, ts, _), perm in zip(opciones, mejor[1]):
+                for p, t in zip(ps, perm):
+                    old = antes[(ci, p)]; asig[(w, g, p)][ci] = t
+                    if t != old:
+                        nd = len(SLOT[(w, g, ci)][p]); cnt_g[(g, p)][old] -= nd; cnt_g[(g, p)][t] += nd
+            arregladas += 1
+    return arregladas
+if FINDE: print('semanas reparadas', reparar(asig, cnt_g))
 # recalcular cuentas por persona tras la mejora
 cnt_a = collections.defaultdict(collections.Counter)
 for (g, p), c in cnt_g.items(): cnt_a[p].update(c)
@@ -387,7 +482,7 @@ for r in range(1, cal.max_row + 1):
         tiene_cm = any(isinstance(cal.cell(rr, cc).value, str) and 'XPD!' in cal.cell(rr, cc).value and '"CM"' in cal.cell(rr, cc).value
                        for rr in range(r - 12, r + 12) if rr > 0 and (rr not in fila_sem) for cc in range(4, 11))
         if tiene_cm: continue
-    t1, t2 = asig[key]
+    t1, t2 = asig[key][:2]
     for col, t in ((2, t1), (3, t2)):
         cell = cal.cell(r, col); cell.value = t.lower() if t else None
         cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
@@ -415,8 +510,88 @@ for r in range(1, cal.max_row + 1):
         cab(r + 1, 'CICLO 1', F_CICLO, merge=False, col=2); cab(r + 1, 'CICLO 2', F_CICLO, merge=False, col=3)
     elif isinstance(d, str) and d.strip().upper() in ('TARDE', 'NOCHE') and not isinstance(cal.cell(r - 1, 4).value, dt.datetime) and cal.cell(r - 1, 4).value != 'LUNES':
         cab(r, d.strip().upper(), F_TURNO)
-faltan = [k for k in asig if k not in usadas]
+faltan = [k for k in asig if k not in usadas and any(asig[k][:2])]
 if faltan: print('sin fila en CALENDARIO:', faltan[:10], len(faltan))
+
+if FINDE:
+    # ---------- columna K: tarea del fin de semana, en la fila de la persona cuyo sábado/domingo es de ese turno
+    for r in range(1, cal.max_row + 1):
+        if cal.cell(r, 11).value is not None: cal.cell(r, 11).value = None
+    cur = None; puestas = set()
+    def cabK(r, texto, fill):
+        c = cal.cell(r, 11, texto); c.font = Font(name='Calibri', size=11, bold=True); c.fill = fill
+        c.alignment = Alignment(horizontal='center', vertical='center'); c.border = CAJA
+    for r in range(1, cal.max_row + 1):
+        if r in fila_sem:
+            cur = lunes2w.get(fila_sem[r]); cabK(r, 'MAÑANA', F_TURNO); cabK(r + 1, 'FIN DE SEMANA', F_CICLO); continue
+        b = cal.cell(r, 2).value
+        if isinstance(b, str) and b.strip().upper() == 'TARDE' and cal.cell(r, 4).value == 'TARDE': cabK(r, 'TARDE', F_TURNO)
+        if cur is None: continue
+        for c in (9, 10):        # sábado y domingo
+            v = cal.cell(r, c).value
+            m = pat.search(v) if isinstance(v, str) else None
+            if not m: continue
+            pp, _ = persona_col(column_index_from_string(m.group(1))); g = GRUPO.get(m.group(3))
+            k = (cur, g, pp)
+            if g in ('MAÑANA', 'TARDE') and k in asig and asig[k][2] and trabajo[cur][pp].get(c - 4) == m.group(3) and k not in puestas:
+                cell = cal.cell(r, 11, asig[k][2].lower()); cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
+                puestas.add(k)
+            break
+    sin = [k for k in asig if asig[k][2] and k not in puestas]
+    print('tareas de finde escritas', len(puestas), 'sin fila', sin[:5])
+
+    # ---------- MAPA DE CICLOS: por persona y semana, Tarea 1 y Tarea 2 (la del finde siempre en la 2)
+    ws = wb['MAPA DE CICLOS'] if 'MAPA DE CICLOS' in wb.sheetnames else wb.create_sheet('MAPA DE CICLOS')
+    COLOR = {'MAÑANA': 'E2EFDA', 'TARDE': 'E4DFEC', 'NOCHE': 'FCE4D6'}
+    filas_p = {}
+    for r in range(3, ws.max_row + 1):
+        v = ws.cell(r, 1).value
+        if v: filas_p[v.strip()] = r
+    sem_es = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+    for w, (_, lunes) in enumerate(SEM):
+        c0 = 2 + 2 * w
+        for m in list(ws.merged_cells.ranges):
+            if m.min_row == 1 and m.min_col == c0: ws.unmerge_cells(str(m))
+        ws.merge_cells(start_row=1, start_column=c0, end_row=1, end_column=c0 + 1)
+        h = ws.cell(1, c0, f'SEMANA {w + 1} · {lunes.day:02d}-{sem_es[lunes.month - 1]}')
+        h.font = Font(bold=True, color='FFFFFF'); h.fill = PatternFill('solid', fgColor='1F3864')
+        h.alignment = Alignment(horizontal='center')
+        for k, t in ((0, 'TAREA 1'), (1, 'TAREA 2')):
+            x = ws.cell(2, c0 + k, t); x.font = Font(bold=True, size=9); x.alignment = Alignment(horizontal='center')
+            x.fill = PatternFill('solid', fgColor='DCE6F1'); ws.column_dimensions[get_column_letter(c0 + k)].width = 12.5
+        for p in starts.values():
+            r = filas_p.get(nice(p))
+            if not r: continue
+            bloques = []        # (ciclo, tarea, días, turno)
+            for g in ('MAÑANA', 'TARDE', 'NOCHE'):
+                ts = asig.get((w, g, p))
+                if not ts: continue
+                for ci, t in enumerate(ts):
+                    if not t: continue
+                    if ci == 2: nd = len(finde_semana(w)[g].get(p, ()))
+                    else: nd = len(SLOT.get((w, g, ci), {}).get(p, ())) or len(grupos_semana(w)[g].get(p, set()) & set(CICLOS[ci]))
+                    bloques.append((ci, t, nd, g))
+            bloques.sort()
+            while len(bloques) > 2:      # sobra uno: fuera el de menos días; a igualdad, el que menos importa
+                q = min(bloques, key=lambda b: (b[2], b[1] in IMPORTANTES, b[0] == 2))
+                bloques.remove(q)
+            fin = [b for b in bloques if b[0] == 2]; entre = [b for b in bloques if b[0] != 2]
+            if fin: celdas = [(0, entre[0] if entre else None), (1, fin[0])]
+            else: celdas = [(b[0], b) for b in entre]
+            for k in (0, 1):
+                ws.cell(r, c0 + k).value = None; ws.cell(r, c0 + k).fill = PatternFill()
+            for k, b in celdas:
+                if not b: continue
+                x = ws.cell(r, c0 + k, b[1].lower()); x.font = Font(size=9, bold=b[0] == 2)
+                x.alignment = Alignment(horizontal='center'); x.fill = PatternFill('solid', fgColor=COLOR[b[3]])
+            for k in (0, 1): ws.cell(r, c0 + k).border = Border(*(Side(style='thin', color='BBBBBB'),) * 4)
+    ws.freeze_panes = 'B3'; ws.column_dimensions['A'].width = 17
+    n0 = 3 + len(filas_p) + 1
+    ley = [('Mañana', 'E2EFDA'), ('Tarde', 'E4DFEC'), ('Noche', 'FCE4D6')]
+    ws.cell(n0, 1, 'Leyenda').font = Font(bold=True)
+    for i, (t, col) in enumerate(ley):
+        x = ws.cell(n0 + 1 + i, 1, t); x.fill = PatternFill('solid', fgColor=col)
+    ws.cell(n0 + 4, 1, 'En negrita, la tarea del fin de semana (siempre en Tarea 2). Si una semana tiene tres tareas, no se apunta la del ciclo de 1 solo día.')
 
 # ---------- hojas de cuentas
 HDR = PatternFill('solid', fgColor='1F3864'); HF = Font(bold=True, color='FFFFFF'); TIT = Font(bold=True, size=13, color='1F3864')
@@ -458,6 +633,8 @@ def ancho(ws):
 def personas_grupo(g, minimo=1):
     return sorted({p for (gg, p), c in cnt_g.items() if gg == g and sum(c.values()) >= minimo}, key=lambda p: -sum(cnt_g[(g, p)].values()))
 
+for _n in ('Cuentas turnos', 'Rotación mañana-noche', 'Rotación mañana-tarde', 'Anual por persona', 'Criterios'):
+    if _n in wb.sheetnames: del wb[_n]       # si el Excel de partida ya las tiene, se rehacen
 ws = wb.create_sheet('Cuentas turnos'); ancho(ws); r = 1
 ws.cell(r, 1, 'Días con cada tarea en 2027, por turno (planificación anual)').font = Font(bold=True, size=15); r += 2
 NOTA_T = ('Product care de la tarde: la columna «Horas PC» cuenta 5 h los días que Juanma (central, 10:00-18:00) lleva el Product care '
@@ -491,6 +668,13 @@ for p in ('MICHEL', 'ALFREDO', 'RUBEN S', 'ARMANDO'):
 ws = wb.create_sheet('Criterios'); ws.column_dimensions['A'].width = 120
 for i, l in enumerate(__doc__.strip().split('\n')[3:], 1):
     ws.cell(i, 1, l.strip('- ').strip()).alignment = Alignment(wrap_text=True)
+if FINDE:
+    for j, l in enumerate(['PRUEBA CON FIN DE SEMANA (columna K y hoja MAPA DE CICLOS):',
+                           'El fin de semana de mañana y tarde también lleva tarea y cuenta en el anual: 1 persona -> Varios; 2 -> Varios y Carga.',
+                           'La tarea del finde no repite la de entre semana de esa misma semana.',
+                           'Quien va 1 solo día a un ciclo (1 o 2) no lleva tarea importante (Encajado 2, RFID o en blanco); si además trabaja el finde, ese ciclo queda en blanco.',
+                           'MAPA DE CICLOS: Tarea 1 y Tarea 2 de cada semana; la del finde siempre en Tarea 2; si hay tres, no se apunta la del ciclo de 1 día.'], i + 2):
+        ws.cell(j, 1, l).alignment = Alignment(wrap_text=True)
 wb.save(OUT); print('ok', OUT)
 
 # resumen por consola
