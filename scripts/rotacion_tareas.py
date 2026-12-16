@@ -636,6 +636,7 @@ if True:
 
     # ---------- MAPA DE CICLOS: por persona y semana, Tarea 1 y Tarea 2 (la del finde siempre en la 2)
     ws = wb['MAPA DE CICLOS'] if 'MAPA DE CICLOS' in wb.sheetnames else wb.create_sheet('MAPA DE CICLOS')
+    BORDE_ROJO = Border(*(Side(style='medium', color='FF0000'),) * 4); MARCADAS = []
     COLOR = {'MAÑANA': 'E2EFDA', 'TARDE': 'E4DFEC', 'NOCHE': 'FCE4D6'}
     filas_p = {}
     for r in range(3, ws.max_row + 1):
@@ -653,6 +654,7 @@ if True:
         for k, t in ((0, 'TAREA 1'), (1, 'TAREA 2')):
             x = ws.cell(2, c0 + k, t); x.font = Font(bold=True, size=9); x.alignment = Alignment(horizontal='center')
             x.fill = PatternFill('solid', fgColor='DCE6F1'); ws.column_dimensions[get_column_letter(c0 + k)].width = 12.5
+        marcas = collections.defaultdict(list)      # (turno, columna, tarea) -> [(fila, ciclo de origen)]
         for p in starts.values():
             r = filas_p.get(nice(p))
             if not r: continue
@@ -678,7 +680,12 @@ if True:
                 if not b: continue
                 x = ws.cell(r, c0 + k, b[1].lower()); x.font = Font(size=9, bold=b[0] == 2)
                 x.alignment = Alignment(horizontal='center'); x.fill = PatternFill('solid', fgColor=COLOR[b[3]])
+                if b[1] != 'PRODUCT CARE': marcas[(b[3], k, b[1])].append((r, b[0]))
             for k in (0, 1): ws.cell(r, c0 + k).border = Border(*(Side(style='thin', color='BBBBBB'),) * 4)
+        # misma tarea en la misma columna y turno, pero de ciclos distintos: no coinciden en días (borde rojo)
+        for (g_, k, t), lst in marcas.items():
+            if len(lst) > 1 and len({ci for _, ci in lst}) > 1:
+                for r, _ in lst: ws.cell(r, c0 + k).border = BORDE_ROJO; MARCADAS.append((w, g_, t))
     ws.freeze_panes = 'B3'; ws.column_dimensions['A'].width = 17
     n0 = 3 + len(filas_p) + 1
     ley = [('Mañana', 'E2EFDA'), ('Tarde', 'E4DFEC'), ('Noche', 'FCE4D6')]
@@ -687,6 +694,10 @@ if True:
         x = ws.cell(n0 + 1 + i, 1, t); x.fill = PatternFill('solid', fgColor=col)
     ws.cell(n0 + 4, 1, 'En negrita, la tarea del fin de semana (siempre en Tarea 2). Si una semana tiene tres tareas, no se apunta la del ciclo de 1 solo día.'
             if FINDE else 'Tarea 1 = ciclo 1 (lunes a miércoles); Tarea 2 = ciclo 2 (jueves y viernes). Esta versión no pone tareas el fin de semana.')
+    x = ws.cell(n0 + 5, 1, 'ciclos distintos'); x.border = BORDE_ROJO; x.font = Font(size=9)
+    ws.cell(n0 + 5, 2, 'Borde rojo: dos personas del mismo turno con la misma tarea en esa columna, pero de ciclos distintos '
+            '(una la hace de lunes a miércoles y la otra de jueves a viernes o en el finde). No coinciden en días: no es una repetición.').font = Font(size=9)
+    print('casillas en ciclos distintos (borde rojo):', len(MARCADAS))
 
 # ---------- hojas de cuentas
 HDR = PatternFill('solid', fgColor='1F3864'); HF = Font(bold=True, color='FFFFFF'); TIT = Font(bold=True, size=13, color='1F3864')

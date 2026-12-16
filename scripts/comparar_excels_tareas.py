@@ -244,7 +244,8 @@ def main():
     s.append(P(f'Se comparan los dos Excel <b>tal como están</b> (columnas B y C de CALENDARIO; en «{nb}» también la K del finde) y se miden los dos '
                'sobre <b>lo que se ve en la hoja CALENDARIO</b>, con las mismas reglas. La tarea del finde no cuenta como repetición: '
                'con 1 persona absorbe tareas, así que tras el finde se puede arrancar con varios o carga.'))
-    s.append(P(f'«{na}» se hizo antes de leer el calendario visible (solo con XPD) y sin finde; los ejemplos de finde que había en su columna K no se cuentan.', SM))
+    s.append(P(f'«{na}» se hizo antes de leer el calendario visible (solo con XPD) y sin finde; los ejemplos de finde que había en su columna K no se cuentan.'
+               if A['sin_ver'] else f'Las dos están hechas sobre el calendario visible. «{na}» no pone tareas el fin de semana.', SM))
 
     s.append(P('1. Resumen', H2))
     filas = [('Tareas de fin de semana', 'finde', None), ('Repite la tarea del ciclo anterior (sin contar el finde)', 'rep', 0),
@@ -339,8 +340,8 @@ def main():
     cA, cB = meses(A), meses(B)
     ver = lambda r: sum(1 for f in r['reps'] if 'verano' in f['razones'] or 'vacaciones' in f['razones'])
     s.append(P(f'<b>{na}</b>: {SA["rep"]} repeticiones de ciclo a ciclo ({ver(A)} en verano o con vacaciones), '
-               f'diferencia máxima entre compañeros {pt(SA["rng"])} puntos y variedad {pt(SA["vce"], 0)} %. No reparte tareas de finde '
-               f'y tiene {SA["sinver"]} tareas puestas a gente que no se ve en el calendario.'))
+               f'diferencia máxima entre compañeros {pt(SA["rng"])} puntos y variedad {pt(SA["vce"], 0)} %. No reparte tareas de finde'
+               + (f' y tiene {SA["sinver"]} tareas puestas a gente que no se ve en el calendario.' if SA['sinver'] else ', y cuadra con el calendario visible.')))
     s.append(P(f'<b>{nb}</b>: {SB["rep"]} repeticiones ({ver(B)} en verano o con vacaciones), diferencia máxima {pt(SB["rng"])} puntos y '
                f'variedad {pt(SB["vce"], 0)} %, con {SB["finde"]} tareas de finde contadas en el anual y todo cuadrado con el calendario visible.'))
     s.append(P('Las razones más habituales: ciclos con solo 2 personas (únicamente varios y carga), semanas de verano o de vacaciones con '
