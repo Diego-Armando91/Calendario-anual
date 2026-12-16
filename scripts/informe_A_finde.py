@@ -70,29 +70,10 @@ a, b = S['sin'], S['con']
 # ---------------- página 1: calendario de partida
 s = [P('Rotación de tareas 2027 — opción A sin finde frente a A con finde', H1)]
 s += [P('Las dos versiones salen ahora de <b>lo que se ve en la hoja CALENDARIO</b> (fórmulas evaluadas, nombres escritos a mano y celdas '
-        'borradas), no solo de la hoja XPD. Antes de hacer las rotaciones se ha revisado el calendario entero.')]
-s += [P('1. Calendario de partida: qué se ha revisado', H2)]
-for x in ['Todas las fórmulas apuntan a su persona y a su día. Nadie que trabaje en XPD se queda sin fila en el calendario y nadie sale dos veces el mismo día.',
-          f'Hay <b>{len(G["sin"]["CAMBIOS_MANO"])} días</b> en los que lo que se ve no coincide con XPD (cambios a mano). Son estos:']:
-    s.append(P('• ' + x))
-data = [['Día', 'Persona', 'En XPD', 'Se ve en CALENDARIO']]
-cm_ = sorted(G['sin']['CAMBIOS_MANO'])
-for d, p, x, v in cm_:
-    data.append([fecha(d), nice(p), TURNO.get(x, x), TURNO.get(v, v) if v else 'no trabaja'])
-n3 = -(-(len(data) - 1) // 3); w_ = [1.75 * cm, 1.75 * cm, 1.2 * cm, 1.4 * cm]
-cab = [data[0][0], data[0][1], 'XPD', 'Se ve']
-ts_ = [tbl([cab] + data[1 + k * n3:1 + (k + 1) * n3], w_, fs=7.2, pad=1) for k in range(3)]
-s.append(Table([ts_], colWidths=[6.2 * cm] * 3, style=[('VALIGN', (0, 0), (-1, -1), 'TOP'), ('LEFTPADDING', (0, 0), (-1, -1), 0)]))
-for (nom, sem, apunta), celdas in otra.items():
-    s.append(P(f'• <b>Ojo</b>: en la semana del {fecha(sem)}, las celdas {", ".join(celdas)} de {nom} apuntan a la semana del {fecha(apunta)} de XPD '
-               '(copiar y pegar). Se cuenta lo que se ve, Armando de noche de lunes a viernes del 3 al 7 de mayo, pero si cambia XPD en noviembre, '
-               'cambiará también esa semana de mayo. Conviene corregir la fórmula.'))
-s.append(P('• Días especiales tal como se ven: <b>1-ene</b> noche solo Juanma V; <b>2 y 3-ene</b> Juanma de mañana y Michel de tarde; '
-           '<b>6-ene</b> noche Armando y Lorena; <b>25, 26 y 27-mar</b>, <b>12-oct</b>, <b>24-dic</b> y <b>31-dic</b> no trabaja nadie '
-           '(tampoco la noche especial de 00:00 a 07:00 del 27-mar y del 12-oct).'))
+        'borradas), no solo de la hoja XPD.')]
 
 # ---------------- reglas y resumen
-s += [P('2. Reglas de las dos versiones', H2)]
+s += [P('1. Reglas de las dos versiones', H2)]
 for x in ['Ciclo 1 = lunes a miércoles (columna B), ciclo 2 = jueves y viernes (columna C). Tareas según cuántos coinciden: 2 → varios y carga; '
           '3 → + encajado; 4 → + product care; 5 → + encajado 2; 6 → + RFID.',
           'Product care: una persona de lunes a viernes (si no hay, alguien de L-M-J-V); nadie se aleja más de una semana (5 días) de lo que le toca. '
@@ -104,7 +85,7 @@ for x in ['Ciclo 1 = lunes a miércoles (columna B), ciclo 2 = jueves y viernes 
           'Las dos traen la hoja <b>MAPA DE CICLOS</b> rellena (Tarea 1 y Tarea 2 de cada persona y semana).']:
     s.append(P('• ' + x))
 
-s += [P('3. Resumen', H2)]
+s += [P('2. Resumen', H2)]
 filas = [('Tareas de fin de semana', 'finde', None), ('Repite la tarea del ciclo anterior', 'rep', 0),
          ('Repite en el mismo ciclo la tarea de la semana anterior', 'samec', 0),
          ('Tramos de 3 semanas en que hace varios, carga y encajado', 'vce', 1), ('Tareas distintas de media en 3 semanas', 'dist', 1),
@@ -125,7 +106,7 @@ s.append(P('Verde: la mejor en esa fila; rojo: la peor. De cada versión se han 
            '(primero el reparto del año, luego las repeticiones y la variedad).', SM))
 
 # ---------------- reparto anual por turno
-s += [PageBreak(), P('4. Reparto anual por turno (% de sus días con cada tarea)', H2)]
+s += [P('3. Reparto anual por turno (% de sus días con cada tarea)', H2)]
 s.append(P('Cada celda: <b>sin finde / con finde</b>. Con finde los días incluyen sábados y domingos, y por eso sube varios y baja el PC '
            '(el finde solo hay varios y carga).', SM))
 for gg in M.GRUPOS:
@@ -146,7 +127,7 @@ for gg in M.GRUPOS:
 s.append(P('«Diferencia»: entre quien más y quien menos hace esa tarea en el turno (puntos de %). Solo cuentan quienes tienen 40 días o más en el turno.', SM))
 
 # ---------------- product care, repeticiones y finde por persona
-s += [PageBreak(), P('5. Product care persona a persona (días en su turno habitual)', H2)]
+s += [P('4. Product care persona a persona (días en su turno habitual)', H2)]
 def turno_hab(p):
     return max((gg for gg in M.GRUPOS if (gg, p) in R['sin']['pc']), key=lambda gg: R['sin']['dias'][(gg, p)])
 data = [['Persona', 'Turno', 'Lo justo', 'Sin finde', 'Con finde', 'Horas tarde: justo', 'Sin finde', 'Con finde']]; hl = []
@@ -160,7 +141,7 @@ s.append(tbl(data, [2.9 * cm, 1.8 * cm, 1.7 * cm, 1.9 * cm, 1.9 * cm, 2.6 * cm, 
 s.append(P('Entre paréntesis, por encima o por debajo de lo justo (el PC del turno repartido según los días de lunes a viernes de cada uno). '
            'Nadie pasa de una semana de PC (5 días).', SM))
 
-s += [P('6. Repeticiones, variedad y fin de semana por persona', H2)]
+s += [P('5. Repeticiones, variedad y fin de semana por persona', H2)]
 fs = collections.Counter()
 for (w, gg, p), ts in G['con']['asig'].items():
     if len(ts) > 2 and ts[2]: fs[(p, ts[2])] += 1
@@ -173,7 +154,7 @@ s.append(tbl(data, [3 * cm, 2.8 * cm, 3.4 * cm, 3.2 * cm, 2.3 * cm, 2.3 * cm]))
 s.append(P('«Variedad»: en qué parte de sus tramos de 3 semanas hace varios, carga y encajado. Las de noche no tienen tarea de finde.', SM))
 
 # ---------------- listas de repeticiones
-s += [PageBreak(), P('7. Cuándo se repite la tarea del ciclo anterior', H2)]
+s += [PageBreak(), P('6. Cuándo se repite la tarea del ciclo anterior', H2)]
 def lista(k):
     data = [['Persona', 'Turno', 'Tarea', 'De', 'A']]
     for r_ in R[k]['reps']: data.append(list(r_[1:]))
@@ -189,7 +170,7 @@ for w in range(len(SEM)):
         for p, ds in gente.items():
             for ci, dias in enumerate(gc['CICLOS']):
                 if ds & set(dias) and not (gc['asig'].get((w, gg, p)) or [None] * 3)[ci]: blancos += 1
-s += [P('8. Pros, contras y recomendación', H2)]
+s += [P('7. Pros, contras y recomendación', H2)]
 s += [P(f'<b>A sin finde</b>. <font color="#2E7D32">Pro:</font> reparto del año más igualado (como mucho {pt(a["rng"])} puntos), '
         f'menos repeticiones ({a["rep"]:.0f} del ciclo anterior) y más variedad ({pt(a["vce"], 0)} % de los tramos con las tres tareas principales). '
         '<font color="#C62828">Contra:</font> lo que se hace el fin de semana no cuenta en el anual.'),
