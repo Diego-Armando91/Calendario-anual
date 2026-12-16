@@ -24,7 +24,19 @@ SRC, OUT = sys.argv[1], sys.argv[2]
 SEED_TRIES = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 MODO = sys.argv[4] if len(sys.argv) > 4 else 'anual'      # 'anual': manda el reparto del año; 'norepetir': manda no repetir
 PESOS = {'anual': dict(rep=4, mismo=1.5, iters=400000, g_ult=40, g_mismo=15, g_prev=0),
-         'norepetir': dict(rep=400, mismo=60, iters=400000, g_ult=100000, g_mismo=3000, g_prev=300)}[MODO]
+         'norepetir': dict(rep=400, mismo=60, iters=400000, g_ult=100000, g_mismo=3000, g_prev=300),
+         'fijos': dict(rep=12, mismo=3, iters=800000, g_ult=40, g_mismo=15, g_prev=0)}[MODO]
+# Prioridad de cada persona (modo 'fijos'): Juanma marca la mañana y la tarde (su PC), luego Chema y la noche fija,
+# después la tarde fija; los que rotan se adaptan a ellos y sus porcentajes pueden quedar peor.
+ROTAN = {'ESTHER', 'DAVID P', 'DIEGO ARMANDO', 'LORENA', 'BEA', 'DENIA'}
+PRIO_FIJOS = {'JUANMA': 6, 'CHEMA': 4, 'ARMANDO': 4, 'RUBEN S': 4, 'JUANMA V': 4,
+              'MICHEL': 2.5, 'ALFREDO': 2.5, 'IRENE': 2.5, 'SOFIA': 2.5}
+def fpc(p):
+    # el product care no lo quiere nadie: en el modo 'fijos' cada día de PC de un fijo «pesa» más, así le toca menos
+    return 1 + 0.12 * prio(p) if MODO == 'fijos' else 1
+def prio(p):
+    if MODO != 'fijos': return 1
+    return PRIO_FIJOS.get(p, 0.3 if p in ROTAN else 1)
 TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE', 'ENCAJADO 2', 'RFID']
 IMPORTANTES = {'VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE'}
 GRUPO = {'M': 'MAÑANA', 'CM': 'MAÑANA', 'T': 'TARDE', 'N': 'NOCHE'}
@@ -102,19 +114,22 @@ def plan_pc(seed=0):
             return len(ds)
         carga = collections.Counter(); asignado = {}
         def coste(w, p, carga):
-            c = (carga[p] + peso(w, p)) / max(sem_en[(grupo, p)], 1)
-            if asignado.get(w - 1) == p or asignado.get(w + 1) == p: c += 3
+            c = fpc(p) * (carga[p] + peso(w, p)) / max(sem_en[(grupo, p)], 1)
+            if asignado.get(w - 1) == p or asignado.get(w + 1) == p: c += 3 * (prio(p) if p == 'JUANMA' else 1)
             return c + rnd.random() * 1e-3
         for w in sorted(semanas, key=lambda w: (len(nec[(w, grupo)]), rnd.random())):
             p = min(nec[(w, grupo)], key=lambda p: coste(w, p, carga))
             asignado[w] = p; carga[p] += peso(w, p)
         # mejora local: cambiar el titular de una semana si baja la desigualdad
         def obj():
-            vals = [carga[p] / sem_en[(grupo, p)] for p in carga if sem_en[(grupo, p)] >= 10]
-            cons = sum(1 for w in asignado if asignado.get(w + 1) == asignado[w])
+            vals = [fpc(p) * carga[p] / sem_en[(grupo, p)] for p in carga if sem_en[(grupo, p)] >= 10]
+            cons = sum((prio(asignado[w]) if asignado[w] == 'JUANMA' else 1) for w in asignado if asignado.get(w + 1) == asignado[w])
+            if MODO == 'fijos' and vals:     # aquí cuenta que todos se acerquen, no solo los extremos
+                m = sum(vals) / len(vals)
+                return (max(vals) - min(vals)) + 2 * sum((v - m) ** 2 for v in vals) / len(vals) / max(m, 1e-9) + 0.3 * cons
             return (max(vals) - min(vals) if vals else 0) + 0.3 * cons
         best = obj()
-        for _ in range(4000):
+        for _ in range(20000 if MODO == 'fijos' else 4000):
             w = rnd.choice(semanas); old = asignado[w]; new = rnd.choice(list(nec[(w, grupo)]))
             if new == old: continue
             carga[old] -= peso(w, old); carga[new] += peso(w, new); asignado[w] = new
@@ -187,6 +202,7 @@ def resolver(seed):
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
                     if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
+                    c *= prio(p)
                     if uno[p] and t in IMPORTANTES: c += 10 ** 6
                     return c
                 mejor = None
@@ -217,6 +233,9 @@ def puntuacion(cnt_g):
         for t in TAREAS:
             vals = [100 * c[t] / tot for p, c, tot in lst]
             if vals: s += max(vals) - min(vals)
+            if MODO == 'fijos':      # aquí cuenta sobre todo cómo quedan los fijos
+                vf = [100 * c[t] / tot for p, c, tot in lst if prio(p) >= 2]
+                if len(vf) > 1: s += 4 * (max(vf) - min(vf))
     return s
 
 mejor = None
@@ -247,8 +266,9 @@ def mejorar(asig, cnt_g, seed):
     def bal(g, t):
         ps = regs[g]
         if not ps: return 0
-        sh = [cnt_g[(g, p)][t] / tot[(g, p)] for p in ps]; m = sum(sh) / len(sh)
-        return 1e4 * sum((x - m) ** 2 for x in sh)
+        sh = [cnt_g[(g, p)][t] / tot[(g, p)] for p in ps]; pw = [prio(p) for p in ps]
+        m = sum(x * k for x, k in zip(sh, pw)) / sum(pw)
+        return 1e4 * sum(k * (x - m) ** 2 for x, k in zip(sh, pw))
     seq = collections.defaultdict(list)
     for (w, g, p), ts in asig.items():
         for ci, t in enumerate(ts):
@@ -263,10 +283,10 @@ def mejorar(asig, cnt_g, seed):
             if 0 <= j < len(l):
                 ww, cc, gg = l[j]
                 if asig[(ww, gg, p)][cc] == t:
-                    c += 10 ** 6 if ww == w else PESOS['rep']        # misma semana: prohibido
+                    c += 10 ** 6 if ww == w else PESOS['rep'] * prio(p)        # misma semana: prohibido
         for ww in (w - 1, w + 1):
             for gg in ('MAÑANA', 'TARDE', 'NOCHE'):
-                if (ww, gg, p) in asig and asig[(ww, gg, p)][ci] == t: c += PESOS['mismo']
+                if (ww, gg, p) in asig and asig[(ww, gg, p)][ci] == t: c += PESOS['mismo'] * prio(p)
         return c
     def extra(w, g, ci, p, t):
         c = 0
