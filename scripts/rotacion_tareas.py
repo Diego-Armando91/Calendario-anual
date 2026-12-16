@@ -22,6 +22,9 @@ from openpyxl.utils import get_column_letter, column_index_from_string
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 SEED_TRIES = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+MODO = sys.argv[4] if len(sys.argv) > 4 else 'anual'      # 'anual': manda el reparto del año; 'norepetir': manda no repetir
+PESOS = {'anual': dict(rep=4, mismo=1.5, iters=400000, g_ult=40, g_mismo=15, g_prev=0),
+         'norepetir': dict(rep=400, mismo=60, iters=400000, g_ult=100000, g_mismo=3000, g_prev=300)}[MODO]
 TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE', 'ENCAJADO 2', 'RFID']
 IMPORTANTES = {'VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE'}
 GRUPO = {'M': 'MAÑANA', 'CM': 'MAÑANA', 'T': 'TARDE', 'N': 'NOCHE'}
@@ -159,6 +162,12 @@ def resolver(seed):
             for ci, (pres, n) in enumerate(info):
                 if not pres: continue
                 gentes = list(pres); lst = tareas_para(n, len(gentes))
+                activos = set().union(*pres.values())   # días del ciclo en que trabaja alguien del turno (sin festivos ni cierres)
+                uno = {p: ci == 0 and len(pres[p]) == 1 and len(activos) > 1 for p in gentes}   # viene 1 día al ciclo 1: nada importante
+                elig = sum(1 for p in gentes if not uno[p])
+                imp = [t for t in lst if t in IMPORTANTES]
+                while len(imp) > elig:                    # no hay bastantes para las importantes: la menos prioritaria se absorbe
+                    t = imp.pop(); i = lst.index(t); lst[i] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
                 fijo = {}
                 if pc in pres:
                     if 'PRODUCT CARE' in lst: fijo[pc] = 'PRODUCT CARE'
@@ -167,18 +176,18 @@ def resolver(seed):
                 for p, t in fijo.items(): resto_t.remove(t)
                 resto_p = [p for p in gentes if p not in fijo]
                 rnd.shuffle(resto_p)
-                activos = set().union(*pres.values())   # días del ciclo en que trabaja alguien del turno (sin festivos ni cierres)
                 completo = {p: pres[p] >= activos for p in gentes}
                 def coste(p, t):
                     key = (grupo, p)
                     c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
                     if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 100000
-                    if t != 'PRODUCT CARE' and ultima.get(p) == t: c += 100000      # nunca la misma tarea en dos ciclos seguidos
-                    if t != 'PRODUCT CARE' and mismo_ciclo.get((p, ci)) == t: c += 3000   # ni en el mismo ciclo de la semana anterior
-                    if t in previo[p]: c += 300
+                    if t != 'PRODUCT CARE' and ultima.get(p) == t: c += PESOS['g_ult']      # nunca la misma tarea en dos ciclos seguidos
+                    if t != 'PRODUCT CARE' and mismo_ciclo.get((p, ci)) == t: c += PESOS['g_mismo']   # ni en el mismo ciclo de la semana anterior
+                    if t in previo[p]: c += PESOS['g_prev']
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
                     if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
+                    if uno[p] and t in IMPORTANTES: c += 10 ** 6
                     return c
                 mejor = None
                 for perm in itertools.permutations(resto_t, len(resto_p)) if len(resto_p) <= 7 else [tuple(resto_t[:len(resto_p)])]:
@@ -216,6 +225,76 @@ for seed in range(SEED_TRIES):
     if mejor is None or sc < mejor[0]: mejor = (sc, seed, r)
 sc, seed, (asig, cnt_g, cnt_a, pc_horas, jpc) = mejor
 print('mejor semilla', seed, 'desigualdad', round(sc, 1))
+
+# ---------- mejora del reparto anual intercambiando tareas dentro de un mismo ciclo
+SLOT = {}     # (w, grupo, ci) -> {persona: días}
+for w in range(len(SEM)):
+    for grupo, gente in grupos_semana(w).items():
+        for ci, dias in enumerate(CICLOS):
+            pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+            if pres: SLOT[(w, grupo, ci)] = pres
+def uno_dia(w, g, ci, p):
+    pres = SLOT[(w, g, ci)]; act = set().union(*pres.values())
+    return ci == 0 and len(pres[p]) == 1 and len(act) > 1
+def parcial(w, g, ci, p):
+    pres = SLOT[(w, g, ci)]; return pres[p] < set().union(*pres.values())
+def mejorar(asig, cnt_g, seed):
+    rnd = random.Random(seed)
+    tot = {k: sum(c.values()) for k, c in cnt_g.items()}
+    regs = collections.defaultdict(list)
+    for (g, p), t_ in tot.items():
+        if t_ >= 40: regs[g].append(p)
+    def bal(g, t):
+        ps = regs[g]
+        if not ps: return 0
+        sh = [cnt_g[(g, p)][t] / tot[(g, p)] for p in ps]; m = sum(sh) / len(sh)
+        return 1e4 * sum((x - m) ** 2 for x in sh)
+    seq = collections.defaultdict(list)
+    for (w, g, p), ts in asig.items():
+        for ci, t in enumerate(ts):
+            if t: seq[p].append((w, ci, g))
+    for p in seq: seq[p].sort()
+    pos = {(p, w, ci): i for p, l in seq.items() for i, (w, ci, g) in enumerate(l)}
+    def tarea(p, w, ci, g): return asig[(w, g, p)][ci]
+    def rep_local(p, w, ci, g, t):
+        c = 0; i = pos[(p, w, ci)]; l = seq[p]
+        if t == 'PRODUCT CARE': return 0
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(l):
+                ww, cc, gg = l[j]
+                if asig[(ww, gg, p)][cc] == t:
+                    c += 10 ** 6 if ww == w else PESOS['rep']        # misma semana: prohibido
+        for ww in (w - 1, w + 1):
+            for gg in ('MAÑANA', 'TARDE', 'NOCHE'):
+                if (ww, gg, p) in asig and asig[(ww, gg, p)][ci] == t: c += PESOS['mismo']
+        return c
+    def extra(w, g, ci, p, t):
+        c = 0
+        if t in IMPORTANTES and uno_dia(w, g, ci, p): c += 10 ** 6
+        if t in IMPORTANTES and parcial(w, g, ci, p): c += 2
+        return c
+    slots = [k for k, v in SLOT.items() if len(v) >= 2]
+    mejoras = 0
+    for it in range(PESOS['iters']):
+        w, g, ci = rnd.choice(slots); ps = list(SLOT[(w, g, ci)])
+        p, q = rnd.sample(ps, 2)
+        tp, tq = asig[(w, g, p)][ci], asig[(w, g, q)][ci]
+        if tp == tq or 'PRODUCT CARE' in (tp, tq): continue
+        dp, dq = len(SLOT[(w, g, ci)][p]), len(SLOT[(w, g, ci)][q])
+        antes = bal(g, tp) + bal(g, tq) + rep_local(p, w, ci, g, tp) + rep_local(q, w, ci, g, tq) + extra(w, g, ci, p, tp) + extra(w, g, ci, q, tq)
+        def aplicar(a, b, da, db, ta, tb):
+            cnt_g[(g, a)][ta] -= da; cnt_g[(g, a)][tb] += da; cnt_g[(g, b)][tb] -= db; cnt_g[(g, b)][ta] += db
+            asig[(w, g, a)][ci] = tb; asig[(w, g, b)][ci] = ta
+        aplicar(p, q, dp, dq, tp, tq)
+        despues = bal(g, tp) + bal(g, tq) + rep_local(p, w, ci, g, tq) + rep_local(q, w, ci, g, tp) + extra(w, g, ci, p, tq) + extra(w, g, ci, q, tp)
+        if despues <= antes: mejoras += 1
+        else: aplicar(p, q, dp, dq, tq, tp)
+    return mejoras
+print('intercambios aceptados', mejorar(asig, cnt_g, seed))
+# recalcular cuentas por persona tras la mejora
+cnt_a = collections.defaultdict(collections.Counter)
+for (g, p), c in cnt_g.items(): cnt_a[p].update(c)
+print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 
 # ---------- escribir en CALENDARIO (columnas B = ciclo 1, C = ciclo 2)
 cal = wb['CALENDARIO']
@@ -358,4 +437,4 @@ for g in ('MAÑANA', 'TARDE', 'NOCHE'):
     print('==', g)
     for p in personas_grupo(g, 30):
         c = cnt_g[(g, p)]; tot = sum(c.values())
-        print(f'  {nice(p):18s} tot {tot:4d} ' + ' '.join(f'{t[:6]} {100*c[t]/tot:4.0f}%' for t in COLS) + (f'  PCh {pc_horas[p]}' if g == 'TARDE' else ''))
+        if True: print(f'  {nice(p):18s} tot {tot:4d} ' + ' '.join(f'{t[:6]} {100*c[t]/tot:4.0f}%' for t in COLS) + (f'  PCh {pc_horas[p]}' if g == 'TARDE' else ''))
