@@ -1,0 +1,334 @@
+"""Rotación de tareas de los apoyos sobre la planificación anual 2027 (Excel PUNTEAR: hoja oculta XPD + hoja CALENDARIO).
+  python rotacion_tareas.py ../data/Calendario_2027_PUNTEAR.xlsx ../salidas/Calendario_2027_tareas.xlsx
+
+Reglas (pactadas con Diego):
+- Cada turno reparte sus tareas por separado: mañana (M, con Juanma central incluido), tarde (T) y noche (N).
+- Ciclo 1 = lunes a miércoles (columna B), ciclo 2 = jueves y viernes (columna C). Quien solo va el fin de semana no lleva tarea.
+- Tareas según cuántos coinciden (el día de más gente del ciclo): 2 -> Varios, Carga; 3 -> + Encajado; 4 -> + Product care;
+  5 -> + Encajado 2; 6 -> + RFID. Lo que se absorbe (Encajado con 2, Product care con 3) no se pinta.
+- Todos los que van algún día del ciclo llevan tarea; las importantes (Varios, Carga, Encajado, Product care) se dan antes a
+  quien va el ciclo completo; a quien va solo parte del ciclo, mejor Encajado 2 o RFID.
+- Product care: una persona que trabaje los 5 días (lunes a viernes) en ese turno y lo mantiene toda la semana. En la mañana lo
+  puede llevar Juanma (entonces nadie más de la mañana); la tarde siempre tiene su Product care si son 4 o más.
+- Entre ciclo 1 y 2 se cambia de tarea (salvo Product care) y no se repite tarea de una semana a la siguiente.
+- Reparto lo más igualado posible a lo largo del año (por días), dentro de cada turno y en el total de cada persona.
+- Product care de la tarde se cuenta también en horas: 5 h los días que Juanma lleva Product care (él cubre hasta las 18:00) y 8 h el resto.
+- Solo cuenta la planificación de XPD; lo escrito a mano en CALENDARIO no se tiene en cuenta.
+"""
+import sys, re, random, itertools, collections, datetime as dt, copy
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter, column_index_from_string
+
+SRC, OUT = sys.argv[1], sys.argv[2]
+SEED_TRIES = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE', 'ENCAJADO 2', 'RFID']
+IMPORTANTES = {'VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE'}
+GRUPO = {'M': 'MAÑANA', 'CM': 'MAÑANA', 'T': 'TARDE', 'N': 'NOCHE'}
+CICLOS = [(0, 1, 2), (3, 4)]
+NICE = {'DAVID P': 'David P', 'DIEGO ARMANDO': 'Diego', 'JUANMA': 'Juanma (central)', 'JUANMA V': 'Juanma V', 'RUBEN S': 'Rubén S', 'SOFIA': 'Sofía'}
+nice = lambda p: NICE.get(p, p.title())
+
+wb = openpyxl.load_workbook(SRC)
+X = wb['XPD']
+starts = {c: X.cell(1, c).value.strip().upper() for c in range(1, X.max_column + 1) if isinstance(X.cell(1, c).value, str)}
+starts = dict(sorted(starts.items()))
+def persona_col(ci):
+    p = None
+    for c, n in starts.items():
+        if c <= ci: p = n
+    return p, ci - [c for c in starts if c <= ci][-1]
+base = dt.date(1899, 12, 30)
+SEM = []      # (fila XPD, lunes)
+for r in range(4, X.max_row + 1):
+    a = X.cell(r, 1).value
+    if isinstance(a, (int, float)): SEM.append((r, base + dt.timedelta(int(a))))
+# trabajo[w][persona] = {día(0-6): código}
+trabajo = []
+for r, lunes in SEM:
+    d = collections.defaultdict(dict)
+    for c0, p in starts.items():
+        for k in range(7):
+            v = X.cell(r, c0 + k).value
+            if isinstance(v, str) and v.strip(): d[p][k] = v.strip().upper()
+    trabajo.append(d)
+
+def grupos_semana(w):
+    """grupo -> {persona: set(días laborables)}"""
+    g = collections.defaultdict(dict)
+    for p, dias in trabajo[w].items():
+        lab = {k: c for k, c in dias.items() if k < 5 and c in GRUPO}
+        porg = collections.defaultdict(set)
+        for k, c in lab.items(): porg[GRUPO[c]].add(k)
+        for G, ds in porg.items(): g[G][p] = ds
+    return g
+
+def tareas_para(n, slots):
+    base = ['VARIOS'] if n <= 1 else TAREAS[:min(n, 6)]
+    extra = ['ENCAJADO 2', 'RFID'] if 'ENCAJADO 2' not in base else (['RFID'] if 'RFID' not in base else [])
+    lst = list(base)
+    while len(lst) < slots: lst.append(extra.pop(0) if extra else 'ENCAJADO 2')
+    return lst
+
+def plan_pc(seed=0):
+    """Reparte el Product care de todo el año por turnos: primero la mañana (para saber cuándo lo lleva Juanma),
+    luego noche y tarde. Iguala la carga (días; en la tarde, horas) en proporción a las semanas de cada uno en el turno
+    y evita repetir dos semanas seguidas."""
+    rnd = random.Random(seed); plan = {}; jdias = {}
+    sem_en = collections.Counter()
+    nec = {}
+    for w in range(len(SEM)):
+        G = grupos_semana(w)
+        for grupo, gente in G.items():
+            for p in gente: sem_en[(grupo, p)] += 1
+            info = []
+            for dias in CICLOS:
+                pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
+                info.append((pres, n))
+            if any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info):
+                cand = [p for p, ds in gente.items() if len(ds) == 5] or \
+                       [p for p, ds in gente.items() if len(ds) == max(len(x) for x in gente.values())]
+                dias_pc = {p: set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_para(n, len(pres))]) for p in cand}
+                nec[(w, grupo)] = dias_pc
+    for grupo in ('MAÑANA', 'NOCHE', 'TARDE'):
+        semanas = [w for (w, g) in nec if g == grupo]
+        def peso(w, p):
+            ds = nec[(w, grupo)][p]
+            if grupo == 'TARDE': return sum(5 if d in jdias.get(w, set()) else 8 for d in ds)
+            return len(ds)
+        carga = collections.Counter(); asignado = {}
+        def coste(w, p, carga):
+            c = (carga[p] + peso(w, p)) / max(sem_en[(grupo, p)], 1)
+            if asignado.get(w - 1) == p or asignado.get(w + 1) == p: c += 3
+            return c + rnd.random() * 1e-3
+        for w in sorted(semanas, key=lambda w: (len(nec[(w, grupo)]), rnd.random())):
+            p = min(nec[(w, grupo)], key=lambda p: coste(w, p, carga))
+            asignado[w] = p; carga[p] += peso(w, p)
+        # mejora local: cambiar el titular de una semana si baja la desigualdad
+        def obj():
+            vals = [carga[p] / sem_en[(grupo, p)] for p in carga if sem_en[(grupo, p)] >= 10]
+            cons = sum(1 for w in asignado if asignado.get(w + 1) == asignado[w])
+            return (max(vals) - min(vals) if vals else 0) + 0.3 * cons
+        best = obj()
+        for _ in range(4000):
+            w = rnd.choice(semanas); old = asignado[w]; new = rnd.choice(list(nec[(w, grupo)]))
+            if new == old: continue
+            carga[old] -= peso(w, old); carga[new] += peso(w, new); asignado[w] = new
+            o = obj()
+            if o <= best: best = o
+            else: carga[new] -= peso(w, new); carga[old] += peso(w, old); asignado[w] = old
+        for w, p in asignado.items():
+            plan[(w, grupo)] = p
+            if grupo == 'MAÑANA' and p == 'JUANMA': jdias[w] = nec[(w, grupo)][p]
+    return plan
+
+PLAN_PC = plan_pc()
+
+def resolver(seed):
+    rnd = random.Random(seed)
+    cnt_g = collections.defaultdict(lambda: collections.Counter())    # (grupo, persona) -> tarea -> días
+    cnt_a = collections.defaultdict(collections.Counter)                # persona -> tarea -> días
+    tot_g = collections.Counter(); tot_a = collections.Counter()
+    pc_horas = collections.Counter()                                    # persona -> horas de PC en la tarde
+    previo = collections.defaultdict(set)                               # persona -> tareas de la semana anterior
+    asig = {}                                                           # (w, grupo, persona) -> [t1, t2]
+    jpc = {}                                                            # w -> días en que Juanma lleva PC
+    for w in range(len(SEM)):
+        G = grupos_semana(w); ahora = collections.defaultdict(set)
+        for grupo in ('MAÑANA', 'NOCHE', 'TARDE'):        # tarde la última: depende de si Juanma lleva PC
+            gente = G.get(grupo, {})
+            if not gente: continue
+            info = []
+            for ci, dias in enumerate(CICLOS):
+                pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
+                info.append((pres, n))
+            # Product care de la semana
+            necesita = any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info)
+            pc = PLAN_PC.get((w, grupo))
+            if necesita and pc is None:
+                cand = [p for p, ds in gente.items() if len(ds) == 5] or \
+                       [p for p, ds in gente.items() if len(ds) == max(len(x) for x in gente.values())]
+                def coste_pc(p):
+                    if grupo == 'TARDE': return pc_horas[p] / max(tot_g[(grupo, p)], 1) + (5 if 'PRODUCT CARE' in previo[p] else 0) + rnd.random() * 0.01
+                    return cnt_g[(grupo, p)]['PRODUCT CARE'] / max(tot_g[(grupo, p)], 1) + (5 if 'PRODUCT CARE' in previo[p] else 0) + rnd.random() * 0.01
+                pc = min(cand, key=coste_pc)
+            for ci, (pres, n) in enumerate(info):
+                if not pres: continue
+                gentes = list(pres); lst = tareas_para(n, len(gentes))
+                fijo = {}
+                if pc in pres:
+                    if 'PRODUCT CARE' in lst: fijo[pc] = 'PRODUCT CARE'
+                    elif 'ENCAJADO' in lst: fijo[pc] = 'ENCAJADO'     # con 3 absorbe el PC
+                resto_t = list(lst)
+                for p, t in fijo.items(): resto_t.remove(t)
+                resto_p = [p for p in gentes if p not in fijo]
+                rnd.shuffle(resto_p)
+                completo = {p: len(pres[p]) == len(CICLOS[ci]) for p in gentes}
+                def coste(p, t):
+                    key = (grupo, p)
+                    c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
+                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 400
+                    if t in previo[p]: c += 600
+                    if not completo[p] and t in IMPORTANTES: c += 150
+                    if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
+                    if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
+                    return c
+                mejor = None
+                for perm in itertools.permutations(resto_t, len(resto_p)) if len(resto_p) <= 7 else [tuple(resto_t[:len(resto_p)])]:
+                    s = sum(coste(p, t) for p, t in zip(resto_p, perm))
+                    if mejor is None or s < mejor[0]: mejor = (s, perm)
+                elec = dict(fijo); elec.update(zip(resto_p, mejor[1]))
+                for p, t in elec.items():
+                    asig.setdefault((w, grupo, p), [None, None])[ci] = t
+                    nd = len(pres[p])
+                    cnt_g[(grupo, p)][t] += nd; cnt_a[p][t] += nd; tot_g[(grupo, p)] += nd; tot_a[p] += nd
+                    ahora[p].add(t)
+                    if t == 'PRODUCT CARE':
+                        if grupo == 'MAÑANA' and p == 'JUANMA': jpc.setdefault(w, set()).update(pres[p])
+                        if grupo == 'TARDE':
+                            pc_horas[p] += sum(5 if d in jpc.get(w, set()) else 8 for d in pres[p])
+        previo = ahora
+    return asig, cnt_g, cnt_a, pc_horas, jpc
+
+def puntuacion(cnt_g):
+    # desigualdad: para cada turno y tarea, rango de porcentajes entre los habituales del turno
+    s = 0
+    porg = collections.defaultdict(list)
+    for (g, p), c in cnt_g.items():
+        tot = sum(c.values())
+        if tot >= 40: porg[g].append((p, c, tot))
+    for g, lst in porg.items():
+        for t in TAREAS:
+            vals = [100 * c[t] / tot for p, c, tot in lst]
+            if vals: s += max(vals) - min(vals)
+    return s
+
+mejor = None
+for seed in range(SEED_TRIES):
+    r = resolver(seed); sc = puntuacion(r[1])
+    if mejor is None or sc < mejor[0]: mejor = (sc, seed, r)
+sc, seed, (asig, cnt_g, cnt_a, pc_horas, jpc) = mejor
+print('mejor semilla', seed, 'desigualdad', round(sc, 1))
+
+# ---------- escribir en CALENDARIO (columnas B = ciclo 1, C = ciclo 2)
+cal = wb['CALENDARIO']
+pat = re.compile(r'XPD!([A-Z]+)(\d+)="(\w+)"')
+fila_sem = {}
+for r in range(1, cal.max_row + 1):
+    v = cal.cell(r, 4).value
+    if isinstance(v, dt.datetime): fila_sem[r] = v.date()
+lunes2w = {l: i for i, (_, l) in enumerate(SEM)}
+cur = None; escritas = 0; usadas = set()
+BOLD = Font(name='Calibri', size=9, bold=True)
+for r in range(1, cal.max_row + 1):
+    if r in fila_sem: cur = lunes2w.get(fila_sem[r]); continue
+    if cur is None: continue
+    m = None
+    for c in range(4, 11):
+        v = cal.cell(r, c).value
+        if isinstance(v, str) and v.startswith('='):
+            m = pat.search(v)
+            if m: break
+    if not m: continue
+    p, _ = persona_col(column_index_from_string(m.group(1)))
+    grupo = GRUPO.get(m.group(3))
+    key = (cur, grupo, p)
+    if key not in asig or key in usadas: continue
+    if grupo == 'MAÑANA' and p == 'JUANMA' and m.group(3) != 'CM' and any(
+            (cur, 'MAÑANA', 'JUANMA') == k for k in asig):
+        # Juanma: la tarea va en su fila de la central (CM); si no tiene fila CM esa semana, en esta
+        tiene_cm = any(isinstance(cal.cell(rr, cc).value, str) and 'XPD!' in cal.cell(rr, cc).value and '"CM"' in cal.cell(rr, cc).value
+                       for rr in range(r - 12, r + 12) if rr > 0 and (rr not in fila_sem) for cc in range(4, 11))
+        if tiene_cm: continue
+    t1, t2 = asig[key]
+    for col, t in ((2, t1), (3, t2)):
+        cell = cal.cell(r, col); cell.value = t.lower() if t else None
+        cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
+    usadas.add(key); escritas += 1
+print('filas con tarea', escritas, 'de', len(asig))
+faltan = [k for k in asig if k not in usadas]
+if faltan: print('sin fila en CALENDARIO:', faltan[:10], len(faltan))
+
+# ---------- hojas de cuentas
+HDR = PatternFill('solid', fgColor='1F3864'); HF = Font(bold=True, color='FFFFFF'); TIT = Font(bold=True, size=13, color='1F3864')
+thin = Side(style='thin', color='BBBBBB'); BOX = Border(left=thin, right=thin, top=thin, bottom=thin)
+COLS = ['ENCAJADO', 'ENCAJADO 2', 'CARGA', 'VARIOS', 'PRODUCT CARE', 'RFID']
+CAB = ['Operario', 'Encajado', 'Encajado 2', 'Carga', 'Varios', 'PC', 'RFID', 'Total']
+def tabla(ws, r0, titulo, filas, extra_pc=None, nota=None):
+    ws.cell(r0, 1, titulo).font = TIT
+    r = r0 + 1
+    cab = CAB + (['Horas PC'] if extra_pc is not None else [])
+    for i, h in enumerate(cab, 1):
+        c = ws.cell(r, i, h); c.fill = HDR; c.font = HF; c.alignment = Alignment(horizontal='center'); c.border = BOX
+    for nombre, cnt in filas:
+        r += 1; ws.cell(r, 1, nombre).border = BOX
+        for i, t in enumerate(COLS, 2):
+            c = ws.cell(r, i, cnt.get(t, 0)); c.border = BOX; c.alignment = Alignment(horizontal='center')
+        c = ws.cell(r, 8, f'=SUM(B{r}:G{r})'); c.border = BOX; c.font = Font(bold=True); c.alignment = Alignment(horizontal='center')
+        if extra_pc is not None:
+            c = ws.cell(r, 9, extra_pc.get(nombre, 0)); c.border = BOX; c.alignment = Alignment(horizontal='center')
+    fin = r
+    # porcentajes
+    r += 2; ws.cell(r, 1, 'Porcentaje sobre el total de cada uno').font = Font(bold=True, italic=True, color='555555')
+    r += 1
+    for i, h in enumerate(CAB[:-1], 1):
+        c = ws.cell(r, i, h); c.fill = HDR; c.font = HF; c.alignment = Alignment(horizontal='center'); c.border = BOX
+    for k in range(len(filas)):
+        r += 1; src = r0 + 2 + k
+        ws.cell(r, 1, f'=A{src}').border = BOX
+        for i in range(2, 8):
+            L = get_column_letter(i)
+            c = ws.cell(r, i, f'=IF($H${src}=0,0,{L}{src}/$H${src})'); c.number_format = '0%'; c.border = BOX; c.alignment = Alignment(horizontal='center')
+    if nota:
+        r += 2; ws.cell(r, 1, nota).alignment = Alignment(wrap_text=True, vertical='top'); ws.merge_cells(start_row=r, start_column=1, end_row=r + 3, end_column=9); r += 3
+    return r + 2
+def ancho(ws):
+    ws.column_dimensions['A'].width = 22
+    for i in range(2, 10): ws.column_dimensions[get_column_letter(i)].width = 12
+
+def personas_grupo(g, minimo=1):
+    return sorted({p for (gg, p), c in cnt_g.items() if gg == g and sum(c.values()) >= minimo}, key=lambda p: -sum(cnt_g[(g, p)].values()))
+
+ws = wb.create_sheet('Cuentas turnos'); ancho(ws); r = 1
+ws.cell(r, 1, 'Días con cada tarea en 2027, por turno (planificación anual)').font = Font(bold=True, size=15); r += 2
+NOTA_T = ('Product care de la tarde: la columna «Horas PC» cuenta 5 h los días que Juanma (central, 10:00-18:00) lleva el Product care '
+          'de la mañana, porque la tarde solo lo cubre desde las 18:00, y 8 h el resto. El reparto del Product care de la tarde se ha igualado por horas.')
+for g in ('MAÑANA', 'TARDE', 'NOCHE'):
+    filas = [(nice(p), cnt_g[(g, p)]) for p in personas_grupo(g)]
+    r = tabla(ws, r, g.capitalize(), filas,
+              extra_pc={nice(p): pc_horas[p] for p in personas_grupo(g)} if g == 'TARDE' else None,
+              nota=NOTA_T if g == 'TARDE' else None)
+
+def hoja_rot(nombre, titulo, gente, ga, gb):
+    ws = wb.create_sheet(nombre); ancho(ws); r = 1
+    ws.cell(r, 1, titulo).font = Font(bold=True, size=15); r += 2
+    r = tabla(ws, r, 'Total del año (los dos turnos)', [(nice(p), cnt_g[(ga, p)] + cnt_g[(gb, p)]) for p in gente])
+    r = tabla(ws, r, f'Solo en {ga.lower()}', [(nice(p), cnt_g[(ga, p)]) for p in gente])
+    r = tabla(ws, r, f'Solo en {gb.lower()}', [(nice(p), cnt_g[(gb, p)]) for p in gente])
+hoja_rot('Rotación mañana-noche', 'Rotan mañana y noche: Esther, David, Diego y Lorena', ['ESTHER', 'DAVID P', 'DIEGO ARMANDO', 'LORENA'], 'MAÑANA', 'NOCHE')
+hoja_rot('Rotación mañana-tarde', 'Rotan mañana y tarde: Bea y Denia', ['BEA', 'DENIA'], 'MAÑANA', 'TARDE')
+
+ws = wb.create_sheet('Anual por persona'); ancho(ws); r = 1
+ws.cell(r, 1, 'Total anual de cada persona (todas las semanas, también las que cubre en otro turno)').font = Font(bold=True, size=15); r += 2
+orden = ['ESTHER', 'CHEMA', 'BEA', 'DIEGO ARMANDO', 'JUANMA', 'DAVID P', 'ARMANDO', 'JUANMA V', 'RUBEN S', 'LORENA', 'MICHEL', 'ALFREDO', 'IRENE', 'DENIA', 'SOFIA']
+r = tabla(ws, r, 'Días con cada tarea', [(nice(p), cnt_a[p]) for p in orden if p in cnt_a])
+r += 1; ws.cell(r, 1, 'Semanas cubriendo otro turno (cuentan en este total):').font = Font(bold=True); r += 1
+for p in ('MICHEL', 'ALFREDO', 'RUBEN S', 'ARMANDO'):
+    otros = {g: sum(c.values()) for (g, pp), c in cnt_g.items() if pp == p}
+    habitual = max(otros, key=otros.get) if otros else None
+    txt = ', '.join(f'{g.lower()}: {v} días' for g, v in otros.items() if g != habitual)
+    ws.cell(r, 1, nice(p)); ws.cell(r, 2, txt or 'ninguna'); r += 1
+
+ws = wb.create_sheet('Criterios'); ws.column_dimensions['A'].width = 120
+for i, l in enumerate(__doc__.strip().split('\n')[3:], 1):
+    ws.cell(i, 1, l.strip('- ').strip()).alignment = Alignment(wrap_text=True)
+wb.save(OUT); print('ok', OUT)
+
+# resumen por consola
+for g in ('MAÑANA', 'TARDE', 'NOCHE'):
+    print('==', g)
+    for p in personas_grupo(g, 30):
+        c = cnt_g[(g, p)]; tot = sum(c.values())
+        print(f'  {nice(p):18s} tot {tot:4d} ' + ' '.join(f'{t[:6]} {100*c[t]/tot:4.0f}%' for t in COLS) + (f'  PCh {pc_horas[p]}' if g == 'TARDE' else ''))
