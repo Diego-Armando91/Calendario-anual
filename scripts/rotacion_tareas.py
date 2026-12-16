@@ -755,7 +755,7 @@ if PASO in ('1', '2', '3', '4', '5'):
                     c = c0 + (sum(coste_t(t, ult[i]) for i, t in enumerate(combo)) if ci < 2 else 0)
                     c += sum(50 for i, t in enumerate(combo) if t is None and ops[FJ[i]] != [None])   # en blanco si no cuadra
                     c += pen_hueco(w, G, ci, FJ, dict(zip(FJ, combo)))
-                    nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
+                    nu = tuple(ult[i] if (ci == 2 or not t) else t for i, t in enumerate(combo))   # el PC corta la cadena
                     ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
                     key = (nu, ns, w)
                     if key not in nxt or c < nxt[key][0]: nxt[key] = (c, (prev, (w, ci, combo)))
@@ -823,7 +823,7 @@ if PASO in ('1', '2', '3', '4', '5'):
                         if G_ and fuera.get(FJ[0]) != G_:
                             c += pen_hueco(w, G_, ci, FJ, {FJ[i]: combo[i] for i in range(nF) if gs[i] == G_})
                     c += sum(3 for i, t in enumerate(combo) if t and ci < 2 and gs[i] == 'NOCHE' and t == 'VARIOS' and False)
-                    nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
+                    nu = tuple(ult[i] if (ci == 2 or not t) else t for i, t in enumerate(combo))   # el PC corta la cadena
                     ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
                     key = (nu, ns, w)
                     if key not in nxt or c < nxt[key][0]: nxt[key] = (c, (prev, (w, ci, combo)))
@@ -869,7 +869,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         if t == 'PRODUCT CARE': return False
         semana = {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC) if (gg, c) != (G, ci)} - {None}
         if t in semana: return False
-        seq = sorted((ww, c, gg) for (ww, gg, qq), ts in nuevo.items() if qq == q for c in (0, 1) if ts[c] and ts[c] != 'PRODUCT CARE' and (ww, c) != (w, ci))
+        seq = sorted((ww, c, gg) for (ww, gg, qq), ts in nuevo.items() if qq == q for c in (0, 1) if ts[c] and (ww, c) != (w, ci))
         ant = [x for x in seq if (x[0], x[1]) < (w, ci)]; sig = [x for x in seq if (x[0], x[1]) > (w, ci)]
         if ant and t_de(ant[-1][0], ant[-1][2], q, ant[-1][1]) == t: return False
         if sig and t_de(sig[0][0], sig[0][2], q, sig[0][1]) == t: return False
