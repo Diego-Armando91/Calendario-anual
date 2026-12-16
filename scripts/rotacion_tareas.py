@@ -19,7 +19,7 @@ Reglas (pactadas con Diego):
 - Product care de la tarde se cuenta también en horas: 5 h los días que Juanma lleva Product care (él cubre hasta las 18:00) y 8 h el resto.
 - Solo cuenta la planificación de XPD; lo escrito a mano en CALENDARIO no se tiene en cuenta.
 """
-import sys, re, random, itertools, collections, datetime as dt, copy
+import sys, os, re, random, itertools, collections, datetime as dt, copy
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter, column_index_from_string
@@ -80,6 +80,60 @@ for r, lunes in SEM:
             v = X.cell(r, c0 + k).value
             if isinstance(v, str) and v.strip(): d[p][k] = v.strip().upper()
     trabajo.append(d)
+
+# ---------- manda lo que se VE en CALENDARIO: cada fórmula se evalúa (aunque apunte a otra semana de XPD)
+# y se cuentan los nombres escritos a mano y las celdas borradas
+CAMBIOS_MANO = []
+def leer_calendario_visible():
+    cal = wb['CALENDARIO']
+    pat_f = re.compile(r'XPD!([A-Z]+)(\d+)="(\w+)","([^"]*)"')
+    lunes2w = {l: i for i, (_, l) in enumerate(SEM)}
+    nombre2p = {}
+    for r in range(1, cal.max_row + 1):
+        for c in range(4, 11):
+            v = cal.cell(r, c).value
+            m = pat_f.search(v) if isinstance(v, str) else None
+            if m and m.group(4): nombre2p[m.group(4).strip().upper()] = persona_col(column_index_from_string(m.group(1)))[0]
+    def quien(texto):
+        t = ' '.join(texto.upper().split())
+        for n, p in sorted(nombre2p.items(), key=lambda x: -len(x[0])):
+            if t == n or n.startswith(t) or t.startswith(n): return p
+        return None
+    SEC = {'MAÑANA': 'M', 'TARDE': 'T', 'NOCHE': 'N', 'CENTRAL MÑN': 'CM'}
+    vis = [collections.defaultdict(dict) for _ in SEM]
+    cur = None; sec = None
+    for r in range(1, cal.max_row + 1):
+        v4 = cal.cell(r, 4).value
+        if isinstance(v4, dt.datetime): cur = lunes2w.get(v4.date()); sec = None; continue
+        if cur is None: continue
+        if isinstance(v4, str) and v4.strip().upper() in SEC: sec = SEC[v4.strip().upper()]; continue
+        celdas = [(c, cal.cell(r, c).value) for c in range(4, 11)]
+        ms = [pat_f.search(v) for c, v in celdas if isinstance(v, str) and v.startswith('=')]
+        code = next((m.group(3) for m in ms if m), sec)
+        if code is None: continue
+        for c, v in celdas:
+            k = c - 4
+            if isinstance(v, str) and v.startswith('='):
+                m = pat_f.search(v)
+                if not m: continue
+                xv = X[f'{m.group(1)}{m.group(2)}'].value
+                if isinstance(xv, str) and xv.strip().upper() == m.group(3):
+                    vis[cur][persona_col(column_index_from_string(m.group(1)))[0]][k] = m.group(3)
+            elif isinstance(v, str) and v.strip() and 'VACACIONES' not in v.upper() and v.strip().upper() not in SEC:
+                p = quien(v)
+                if p: vis[cur][p][k] = code
+    for w in range(len(SEM)):
+        for p in set(trabajo[w]) | set(vis[w]):
+            for k in range(7):
+                a, b = trabajo[w][p].get(k), vis[w][p].get(k)
+                if a in GRUPO or b in GRUPO:
+                    if a != b: CAMBIOS_MANO.append((SEM[w][1] + dt.timedelta(k), p, a, b))
+        # se conservan los códigos que no son turnos (vacaciones, etc.) y se cambian los turnos por lo visible
+        for p in list(trabajo[w]):
+            for k in [k for k, c in trabajo[w][p].items() if c in GRUPO]: del trabajo[w][p][k]
+        for p, d in vis[w].items():
+            for k, c in d.items(): trabajo[w][p][k] = c
+leer_calendario_visible()
 
 def grupos_semana(w):
     """grupo -> {persona: set(días laborables)}"""
@@ -333,7 +387,8 @@ def puntuacion(cnt_g):
     return s
 
 mejor = None
-for seed in range(SEED_TRIES):
+BASE = int(os.environ.get('SEMILLA_BASE', '0'))      # para probar otros arranques
+for seed in range(BASE, BASE + SEED_TRIES):
     r = resolver(seed); sc = puntuacion(r[1])
     if mejor is None or sc < mejor[0]: mejor = (sc, seed, r)
 sc, seed, (asig, cnt_g, cnt_a, pc_horas, jpc) = mejor
@@ -426,7 +481,7 @@ def reparar(asig, cnt_g):
             for ci in slots:
                 ps = [p for p in SLOT[(w, g, ci)] if asig[(w, g, p)][ci] != 'PRODUCT CARE']
                 ts = [asig[(w, g, p)][ci] for p in ps]
-                perms = list(set(itertools.permutations(ts)))[:5000]
+                perms = sorted(set(itertools.permutations(ts)))[:5000]
                 opciones.append((ci, ps, ts, perms))
             antes = {(ci, p): asig[(w, g, p)][ci] for ci, ps, ts, _ in opciones for p in ps}
             mejor = None
@@ -513,7 +568,7 @@ for r in range(1, cal.max_row + 1):
 faltan = [k for k in asig if k not in usadas and any(asig[k][:2])]
 if faltan: print('sin fila en CALENDARIO:', faltan[:10], len(faltan))
 
-if FINDE:
+if True:
     # ---------- columna K: tarea del fin de semana, en la fila de la persona cuyo sábado/domingo es de ese turno
     for r in range(1, cal.max_row + 1):
         if cal.cell(r, 11).value is not None: cal.cell(r, 11).value = None
@@ -522,6 +577,9 @@ if FINDE:
         c = cal.cell(r, 11, texto); c.font = Font(name='Calibri', size=11, bold=True); c.fill = fill
         c.alignment = Alignment(horizontal='center', vertical='center'); c.border = CAJA
     for r in range(1, cal.max_row + 1):
+        if not FINDE:          # sin finde: la columna K queda vacía y sin formato
+            if cal.cell(r, 11).has_style: cal.cell(r, 11).style = 'Normal'
+            continue
         if r in fila_sem:
             cur = lunes2w.get(fila_sem[r]); cabK(r, 'MAÑANA', F_TURNO); cabK(r + 1, 'FIN DE SEMANA', F_CICLO); continue
         b = cal.cell(r, 2).value
@@ -537,7 +595,7 @@ if FINDE:
                 cell = cal.cell(r, 11, asig[k][2].lower()); cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
                 puestas.add(k)
             break
-    sin = [k for k in asig if asig[k][2] and k not in puestas]
+    sin = [k for k in asig if len(asig[k]) > 2 and asig[k][2] and k not in puestas]
     print('tareas de finde escritas', len(puestas), 'sin fila', sin[:5])
 
     # ---------- MAPA DE CICLOS: por persona y semana, Tarea 1 y Tarea 2 (la del finde siempre en la 2)
@@ -591,7 +649,8 @@ if FINDE:
     ws.cell(n0, 1, 'Leyenda').font = Font(bold=True)
     for i, (t, col) in enumerate(ley):
         x = ws.cell(n0 + 1 + i, 1, t); x.fill = PatternFill('solid', fgColor=col)
-    ws.cell(n0 + 4, 1, 'En negrita, la tarea del fin de semana (siempre en Tarea 2). Si una semana tiene tres tareas, no se apunta la del ciclo de 1 solo día.')
+    ws.cell(n0 + 4, 1, 'En negrita, la tarea del fin de semana (siempre en Tarea 2). Si una semana tiene tres tareas, no se apunta la del ciclo de 1 solo día.'
+            if FINDE else 'Tarea 1 = ciclo 1 (lunes a miércoles); Tarea 2 = ciclo 2 (jueves y viernes). Esta versión no pone tareas el fin de semana.')
 
 # ---------- hojas de cuentas
 HDR = PatternFill('solid', fgColor='1F3864'); HF = Font(bold=True, color='FFFFFF'); TIT = Font(bold=True, size=13, color='1F3864')

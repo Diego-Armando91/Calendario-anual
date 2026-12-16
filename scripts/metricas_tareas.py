@@ -3,6 +3,10 @@ import sys, runpy, io, contextlib, collections
 GRUPOS = ('MAÑANA', 'TARDE', 'NOCHE')
 TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'ENCAJADO 2', 'PRODUCT CARE']
 
+def etq(SEM, x):
+    w, ci = x[0], x[1]
+    return f"{SEM[w][1].strftime('%d/%m')} · " + ('finde' if ci == 2 else f'ciclo {ci + 1}')
+
 def correr(src, out, modo, semillas='60', finde=False):
     sys.argv = ['x', src, out, semillas, modo] + (['finde'] if finde else [])
     with contextlib.redirect_stdout(io.StringIO()): g = runpy.run_path('rotacion_tareas.py')
@@ -25,7 +29,7 @@ def metricas(g):
             if a[2] == b[2] != 'PRODUCT CARE':
                 rep[p] += 1
                 reps.append((b[0], nice(p), b[3].capitalize(), a[2].lower(),
-                             f"{SEM[a[0]][1].strftime('%d/%m')} · ciclo {a[1] + 1}", f"{SEM[b[0]][1].strftime('%d/%m')} · ciclo {b[1] + 1}"))
+                             etq(SEM, a), etq(SEM, b)))
     # variedad: tareas distintas en cada tramo de 3 semanas seguidas (solo tramos con 5 o más ciclos con tarea)
     var = {}
     for p, l in seq.items():
