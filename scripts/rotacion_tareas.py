@@ -655,7 +655,7 @@ print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 # ---------- PASO 1 (prueba por partes): solo product care para todos + rotación limpia de Juanma (central) y Chema en la mañana
 PASO = os.environ.get('PASO', '')
 PASO_N = PASO
-if PASO in ('1', '2', '3', '4'):
+if PASO in ('1', '2', '3', '4', '5'):
     FIJOS_M = ['JUANMA', 'CHEMA']
     ORDEN_T = ['VARIOS', 'CARGA', 'ENCAJADO']          # el orden de la rueda
     nuevo = {}
@@ -683,6 +683,22 @@ if PASO in ('1', '2', '3', '4'):
                     if t:
                         nuevo.setdefault((w, grupo, pc), [None] * NC)[ci] = t; lst.remove(t)
                 info_c[(w, grupo, ci)] = (pres, lst, activos, uno)
+    BASE_FIJA = {k: list(v) for k, v in nuevo.items()}
+    def limpiar(personas, solo=None, menos=None):
+        for k in list(nuevo):
+            w_, g_, q_ = k
+            if q_ not in personas or (solo and g_ != solo) or (menos and g_ == menos): continue
+            if k in BASE_FIJA: nuevo[k] = list(BASE_FIJA[k])
+            else: del nuevo[k]
+    PEN_HUECO = int(os.environ.get('PEN_HUECO', '80')); PEN_ACTIVA = [False]
+    def pen_hueco(w, G, ci, FJ_, asig_fj):
+        # tarea sin hacer mientras alguien del ciclo está en blanco
+        if ci == 2 or int(PASO_N) < 5 or not PEN_ACTIVA[0] or (w, G, ci) not in info_c: return 0
+        pres, lst, activos, uno = info_c[(w, G, ci)]
+        hechas = {(nuevo.get((w, G, q)) or [None] * NC)[ci] for q in pres if q not in FJ_} | set(asig_fj.values())
+        blanco = any(not (nuevo.get((w, G, q)) or [None] * NC)[ci] for q in pres if q not in FJ_) or \
+                 any(q in pres and not t for q, t in asig_fj.items())
+        return PEN_HUECO * sum(1 for t in lst if t not in hechas) if blanco else 0
     # 2) ruedas limpias de los fijos (programación dinámica sobre sus ciclos, también el finde en mañana y tarde)
     RUEDAS = [('MAÑANA', ['JUANMA', 'CHEMA']), ('NOCHE', ['ARMANDO', 'RUBEN S', 'JUANMA V']),
               ('TARDE', ['MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'])][:min(int(PASO_N), 3)]
@@ -717,6 +733,7 @@ if PASO in ('1', '2', '3', '4'):
                 if fijo: res[p] = [fijo]; continue
                 ts = sorted(set(lst), key=lambda t: TAREAS.index(t))
                 if uno[p]: ts = [t for t in ts if t not in IMPORTANTES] + [None]   # 1 día: tarea menor o en blanco
+                elif int(PASO_N) >= 5: ts = ts + [None]                             # si los rotativos ya lo cubren todo
                 res[p] = ts
             return res
         nF = len(FJ)
@@ -737,6 +754,7 @@ if PASO in ('1', '2', '3', '4'):
                     if any(t and t != 'PRODUCT CARE' and t in sem[i] for i, t in enumerate(combo)): continue
                     c = c0 + (sum(coste_t(t, ult[i]) for i, t in enumerate(combo)) if ci < 2 else 0)
                     c += sum(50 for i, t in enumerate(combo) if t is None and ops[FJ[i]] != [None])   # en blanco si no cuadra
+                    c += pen_hueco(w, G, ci, FJ, dict(zip(FJ, combo)))
                     nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
                     ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
                     key = (nu, ns, w)
@@ -753,7 +771,8 @@ if PASO in ('1', '2', '3', '4'):
         for G, FJ in RUEDAS: rueda(G, FJ)
 
     # 3) paso 4: Bea y Denia, una sola rueda que las sigue al cambiar de mañana a tarde
-    def rueda_rot(FJ):
+    def rueda_rot(FJ, fuera=None):
+        fuera = fuera or {}
         def grp(w, p):
             for gg, gente in grupos_semana(w).items():
                 if p in gente: return gg
@@ -768,6 +787,8 @@ if PASO in ('1', '2', '3', '4'):
             res = {}
             for p in FJ:
                 G = grp(w, p)
+                if fuera.get(p) == G:      # semanas de su turno fijo: ya están puestas, solo se siguen
+                    res[p] = [(nuevo.get((w, G, p)) or [None] * NC)[ci]]; continue
                 if ci == 2:
                     fs = finde_semana(w).get(G, {}) if G in ('MAÑANA', 'TARDE') else {}
                     if p not in fs: res[p] = [None]; continue
@@ -793,11 +814,15 @@ if PASO in ('1', '2', '3', '4'):
             for (ult, sem, ws), (c0, prev) in est.items():
                 if ws != w: sem = tuple([frozenset()] * nF)
                 for combo in itertools.product(*[ops[p] for p in FJ]):
-                    if ci < 2 and gs[0] == gs[1] and combo[0] and combo[0] == combo[1] and combo[0] != 'PRODUCT CARE': continue
-                    if ci == 2 and gs[0] == gs[1] and combo[0] and combo[0] == combo[1]: continue
+                    if any(gs[i] == gs[j] and combo[i] and combo[i] == combo[j] and (ci == 2 or combo[i] != 'PRODUCT CARE')
+                           for i in range(nF) for j in range(i + 1, nF)): continue
                     if any(t and t != 'PRODUCT CARE' and t in sem[i] for i, t in enumerate(combo)): continue
                     c = c0 + (sum(coste_t(t, ult[i]) for i, t in enumerate(combo)) if ci < 2 else 0)
                     c += sum(60 for i, t in enumerate(combo) if t is None and ops[FJ[i]] != [None])
+                    for G_ in set(gs):
+                        if G_ and fuera.get(FJ[0]) != G_:
+                            c += pen_hueco(w, G_, ci, FJ, {FJ[i]: combo[i] for i in range(nF) if gs[i] == G_})
+                    c += sum(3 for i, t in enumerate(combo) if t and ci < 2 and gs[i] == 'NOCHE' and t == 'VARIOS' and False)
                     nu = tuple(ult[i] if (ci == 2 or not t or t == 'PRODUCT CARE') else t for i, t in enumerate(combo))
                     ns = tuple(sem[i] | ({t} if t else set()) for i, t in enumerate(combo))
                     key = (nu, ns, w)
@@ -810,8 +835,30 @@ if PASO in ('1', '2', '3', '4'):
                 if t: nuevo.setdefault((w, grp(w, p), p), [None] * NC)[ci] = t
         print('PASO: rueda rotativa', FJ, 'coste', c)
     if int(PASO_N) >= 4: rueda_rot(['BEA', 'DENIA'])
+    RONDAS = int(os.environ.get('RONDAS', '2')) if int(PASO_N) >= 5 else 1
+    ROT5_ANTES = os.environ.get('ROT5_ANTES', '0') == '1'
+    if int(PASO_N) >= 5 and ROT5_ANTES:
+        rueda_rot(['ESTHER', 'DAVID P']); rueda_rot(['DIEGO ARMANDO', 'LORENA'])
     if ROT_PRIMERO:
         for G, FJ in RUEDAS: rueda(G, FJ)
+    if int(PASO_N) >= 5 and not ROT5_ANTES:
+        rueda_rot(['ESTHER', 'DAVID P']); rueda_rot(['DIEGO ARMANDO', 'LORENA'])
+    if int(PASO_N) >= 5:      # fijos en semanas fuera de su turno (verano, coberturas)
+        for G, FJ in RUEDAS:
+            for p in FJ:
+                if any(p in gente for w in range(len(SEM)) for gg, gente in grupos_semana(w).items() if gg != G):
+                    rueda_rot([p], fuera={p: G})
+    for ronda in range(1, RONDAS):     # cada rueda se rehace sabiendo lo que tienen las demás
+        print('PASO: ronda', ronda + 1)
+        PEN_ACTIVA[0] = True
+        limpiar({'BEA', 'DENIA'}); rueda_rot(['BEA', 'DENIA'])
+        for G, FJ in RUEDAS: limpiar(set(FJ), solo=G); rueda(G, FJ)
+        limpiar({'ESTHER', 'DAVID P'}); rueda_rot(['ESTHER', 'DAVID P'])
+        limpiar({'DIEGO ARMANDO', 'LORENA'}); rueda_rot(['DIEGO ARMANDO', 'LORENA'])
+        for G, FJ in RUEDAS:
+            for p in FJ:
+                if any(p in gente for w in range(len(SEM)) for gg, gente in grupos_semana(w).items() if gg != G):
+                    limpiar({p}, menos=G); rueda_rot([p], fuera={p: G})
 
     # 4) que no quede una tarea sin hacer con alguien en blanco: cadenas de cambio sin crear repeticiones
     def t_de(w, G, q, ci): return (nuevo.get((w, G, q)) or [None] * NC)[ci]
@@ -827,11 +874,13 @@ if PASO in ('1', '2', '3', '4'):
         if ant and t_de(ant[-1][0], ant[-1][2], q, ant[-1][1]) == t: return False
         if sig and t_de(sig[0][0], sig[0][2], q, sig[0][1]) == t: return False
         return True
-    YA = {'BEA', 'DENIA', 'JUANMA', 'CHEMA', 'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'}
+    RELLENAR = os.environ.get('RELLENAR', '0') == '1'; rellenos = []
+    YA = {'BEA', 'DENIA', 'JUANMA', 'CHEMA', 'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'} | (
+        {'ESTHER', 'DAVID P', 'DIEGO ARMANDO', 'LORENA', 'ARMANDO', 'RUBEN S', 'JUANMA V'} if int(PASO_N) >= 5 else set())
     if int(PASO_N) >= 4:
         arregl = 0; quedan = []
         for (w, G, ci), (pres, lst, activos, uno) in sorted(info_c.items(), key=lambda x: (x[0][0], x[0][2])):
-            if G == 'NOCHE': continue
+            if G == 'NOCHE' and int(PASO_N) < 5: continue
             for _ in range(3):
                 hechas = [t_de(w, G, q, ci) for q in pres]
                 falta = [t for t in lst if t not in hechas]
@@ -864,8 +913,15 @@ if PASO in ('1', '2', '3', '4'):
                 arregl += 1
             hechas = [t_de(w, G, q, ci) for q in pres]
             falta = [t for t in lst if t not in hechas]; blancos = [q for q in pres if not t_de(w, G, q, ci) and q in YA]
-            if falta and any(q in ('BEA', 'DENIA') for q in blancos): quedan.append((SEM[w][1], G, ci, falta, blancos))
-        print('PASO: huecos arreglados', arregl, 'quedan', len(quedan))
+            if falta and blancos:
+                pres_ = info_c[(w, G, ci)][0]; uno_ = info_c[(w, G, ci)][3]
+                def sem_(q): return {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC)} - {None}
+                ok = [(q, u) for u in falta for q in blancos if not (uno_[q] and u in IMPORTANTES) and u not in sem_(q)]
+                if ok and RELLENAR:
+                    q, u = ok[0]; nuevo.setdefault((w, G, q), [None] * NC)[ci] = u; rellenos.append((SEM[w][1], G, ci, q, u)); continue
+                quedan.append((SEM[w][1], G, ci, falta, blancos, 'se podria repitiendo' if ok else 'ni repitiendo'))
+        print('PASO: huecos arreglados', arregl, 'quedan', len(quedan), 'rellenados repitiendo', len(rellenos))
+        for x in rellenos: print('   relleno', x)
         for x in quedan: print('   queda', x)
     asig = nuevo
     # cuentas
