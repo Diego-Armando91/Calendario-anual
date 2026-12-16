@@ -234,13 +234,19 @@ def main():
         for c, r_, col in hl: st.append(('BACKGROUND', (c, r_), (c, r_), col))
         t.setStyle(TableStyle(st)); return t
 
+    orden = ['JUANMA', 'CHEMA', 'ESTHER', 'BEA', 'DIEGO ARMANDO', 'DAVID P', 'DENIA', 'LORENA',
+             'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA', 'ARMANDO', 'RUBEN S', 'JUANMA V']
+    def pctot(r):
+        t = collections.Counter({nice(p): 0 for p in orden})
+        for (G, p), c in r['cnt'].items(): t[nice(p)] += c['PRODUCT CARE']
+        return t
     def resumen(r):
         V = r['var'].values()
         return dict(rep=len(r['reps']), samec=r['samec'], same=r['same'], uno=r['uno'], finde=r['finde'],
                     vce=100 * sum(v[0] for v in V) / max(sum(v[1] for v in V), 1), dist=sum(v[2] for v in V) / len(V),
                     rng=max(r['rng'][(G, t)] for G in GR for t in TAR[:-1]),
-                    pcd=max(abs(v['dias'] - v['justo']) for v in r['pc'].values()),
-                    pch=max(abs(v['horas'] - v['justo_h']) for (G, _), v in r['pc'].items() if G == 'TARDE'),
+                    pcmin=min(pctot(r).values()), pcmax=max(pctot(r).values()),
+                    pcr=max(pctot(r).values()) - min(pctot(r).values()),
                     sinver=len(r['sin_ver']), sintarea=r['sin_tarea'])
     SA, SB = resumen(A), resumen(B)
 
@@ -256,7 +262,9 @@ def main():
              ('Repite en el mismo ciclo la tarea de la semana anterior', 'samec', 0),
              ('Tramos de 3 semanas en que hace varios, carga y encajado', 'vce', 1), ('Tareas distintas de media en 3 semanas', 'dist', 1),
              ('Diferencia máxima entre compañeros (puntos de %, sin PC)', 'rng', 0),
-             ('Product care: lo más lejos de lo justo (días)', 'pcd', 0), ('Product care tarde: lo más lejos de lo justo (horas)', 'pch', 0),
+             ('Product care: días de quien menos hace (las 15 personas, todos los turnos)', 'pcmin', None),
+             ('Product care: días de quien más hace', 'pcmax', None),
+             ('Product care: diferencia entre quien más y quien menos (días)', 'pcr', 0),
              ('Quien va 1 día al ciclo con tarea importante', 'uno', 0), ('Repetir tarea dentro de la misma semana', 'same', 0),
              ('Tareas puestas a alguien que no se ve en el calendario', 'sinver', 0),
              ('Personas que se ven en el calendario sin tarea (con compañeros)', 'sintarea', 0)]
@@ -278,8 +286,6 @@ def main():
     # reparto anual
     s.append(P('2. Reparto anual por turno (% de sus días con cada tarea)', H2))
     s.append(P(f'Cada celda: <b>{na} / {nb}</b>. En «{nb}» los días incluyen sábados y domingos.', SM))
-    orden = ['JUANMA', 'CHEMA', 'ESTHER', 'BEA', 'DIEGO ARMANDO', 'DAVID P', 'DENIA', 'LORENA',
-             'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA', 'ARMANDO', 'RUBEN S', 'JUANMA V']
     for G in GR:
         ps = [p for p in orden if (G, p) in A['pct'] or (G, p) in B['pct']]
         data = [[G.capitalize(), 'Días'] + ['Varios', 'Carga', 'Encajado', 'Encajado 2', 'Product care']]
@@ -299,24 +305,24 @@ def main():
 
     # PC y por persona
     s.append(P('3. Product care y repeticiones por persona', H2))
-    data = [['Persona', 'Turno', f'PC: {na}', f'PC: {nb}', 'PC tarde horas', 'Repite (1)', 'Repite (2)']]
-    vistos = set()
-    def celda(v):
-        return f"{v['dias']} de {pt(v['justo'])} ({v['dias'] - v['justo']:+.0f})" if v else '—'
+    TA, TB = pctot(A), pctot(B)
+    def desg(r, p):
+        partes = [f"{G[0]} {r['cnt'][(G, p)]['PRODUCT CARE']}" for G in GR if r['cnt'][(G, p)]['PRODUCT CARE']]
+        return ' + '.join(partes) if len(partes) > 1 else ''
+    data = [['Persona', f'PC {na}', 'por turno', f'PC {nb}', 'por turno', 'Repite (1)', 'Repite (2)']]
     for p in orden:
-        for G in GR:
-            if (G, p) not in A['pc'] and (G, p) not in B['pc']: continue
-            va, vb = A['pc'].get((G, p)), B['pc'].get((G, p))
-            h = f"{va['horas']} / {vb['horas']}" if G == 'TARDE' and va and vb else '—'
-            r1 = r2 = ''
-            if nice(p) not in vistos:
-                r1, r2 = A['nrep'].get(nice(p), 0), B['nrep'].get(nice(p), 0); vistos.add(nice(p))
-            data.append([nice(p), G.capitalize(), celda(va), celda(vb), h, r1, r2])
-    s.append(tbl(data, [2.7 * cm, 1.5 * cm, 3.3 * cm, 3.3 * cm, 2.4 * cm, 2.1 * cm, 2.1 * cm], fs=7, pad=1))
-    s.append(P(f'PC: días de product care que hace, de los que le tocarían por justo (el PC del turno repartido según sus días de lunes a viernes); '
-               f'entre paréntesis, cuánto se pasa o le falta. Cada versión tiene su propio «justo» porque el total de PC del turno cambia un poco. '
-               f'PC tarde horas: {na} / {nb}. Repite (1) y (2): cuántas veces repite esa persona la tarea del ciclo anterior en {na} y en {nb} '
-               '(de cualquier tarea; el PC no cuenta porque es la misma persona toda la semana).', SM))
+        n = nice(p)
+        data.append([n, TA[n], desg(A, p), TB[n], desg(B, p), A['nrep'].get(n, 0), B['nrep'].get(n, 0)])
+    data.append(['Diferencia', f'{min(TA.values())}–{max(TA.values())} ({max(TA.values()) - min(TA.values())})', '',
+                 f'{min(TB.values())}–{max(TB.values())} ({max(TB.values()) - min(TB.values())})', '', '', ''])
+    t = tbl(data, [2.7 * cm, 2.7 * cm, 2.6 * cm, 2.7 * cm, 2.6 * cm, 1.8 * cm, 1.8 * cm], fs=7.2, pad=1.1)
+    t.setStyle(TableStyle([('FONT', (0, len(data) - 1), (-1, len(data) - 1), 'Helvetica-Bold', 7.2),
+                           ('BACKGROUND', (0, len(data) - 1), (-1, len(data) - 1), colors.HexColor('#F2F2F2'))]))
+    s.append(t)
+    s.append(P('PC: días de product care en el año sumando todos los turnos; «por turno» lo desglosa cuando la persona lo hace en más de uno '
+               '(M mañana, T tarde, N noche). El reparto se hace entre las 15 personas a la vez, da igual el turno: como mucho 5 días de diferencia '
+               'entre quien más y quien menos. Lo lleva quien hace la semana completa; si no hay, alguien de 4 días con 2 en cada ciclo. '
+               f'Repite (1) y (2): cuántas veces repite esa persona la tarea del ciclo anterior en {na} y en {nb} (el PC no cuenta).', SM))
     def segs(r):
         return '; '.join(f"{x[1]} ({x[2].lower()}) {SEM[x[0]][1].day}-{MESES[SEM[x[0]][1].month - 1]} y {SEM[x[0] + 1][1].day}-{MESES[SEM[x[0] + 1][1].month - 1]}"
                          for x in r['pc_seg']) or 'ninguna'

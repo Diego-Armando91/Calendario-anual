@@ -10,7 +10,7 @@ Reglas (pactadas con Diego):
   quien va el ciclo completo; a quien va solo parte del ciclo, mejor Encajado 2 o RFID.
 - Product care: una persona que trabaje los 5 días (lunes a viernes) en ese turno y lo mantiene toda la semana. En la mañana lo
   puede llevar Juanma (entonces nadie más de la mañana); la tarde siempre tiene su Product care si son 4 o más.
-- Product care: lo lleva quien hace la semana completa; si no hay, alguien de 4 días con al menos 2 en cada ciclo; si no hay nadie así, no se fuerza. Nunca dos semanas seguidas de PC, ni cambiando de turno. Nadie se aleja más de una semana de lo justo.
+- Product care: lo lleva quien hace la semana completa; si no hay, alguien de 4 días con al menos 2 en cada ciclo; si no hay nadie así, no se fuerza. Nunca dos semanas seguidas de PC, ni cambiando de turno. Se reparte entre las 15 personas a la vez, da igual el turno: como mucho 5 días de diferencia entre quien más y quien menos.
   y esa tarea pasa a Encajado 2. Nadie se aleja más de una semana de PC (5 días; en la tarde, 40 h) de lo que le toca por sus días.
 - Entre ciclo 1 y 2 se cambia de tarea (salvo Product care) y no se repite tarea de una semana a la siguiente.
 - Variedad: en 2–3 semanas seguidas cada uno debe pasar por las distintas tareas del apoyo (se castiga repetir una tarea en los
@@ -314,7 +314,86 @@ def plan_pc(seed=0):
                 plan[(w, grupo)] = q; hecho = True; break
     return plan
 
-PLAN_PC = plan_pc(int(os.environ.get('PLAN_SEED', '0')))
+PC_RANGO = float(os.environ.get('PC_RANGO', '2'))   # margen del plan (el resultado real puede moverse algún día)
+def plan_pc_global(seed=0):
+    """Reparte el Product care del año entre las 15 personas a la vez, da igual el turno: todos casi los mismos días
+    (como mucho 5 de diferencia entre el que más y el que menos). Lo lleva quien hace la semana completa; si no hay,
+    alguien de 4 días con 2 en cada ciclo. Nunca dos semanas seguidas de PC, ni cambiando de turno."""
+    import math
+    rnd = random.Random(seed)
+    nec = {}; comp = {}
+    for w in range(len(SEM)):
+        for grupo, gente in grupos_semana(w).items():
+            info = []
+            for dias in CICLOS:
+                pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                act0 = set().union(*pres.values()) if pres else set()
+                pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
+                info.append((pres, n))
+            if not any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info): continue
+            cand = candidatos_pc(gente)
+            if not cand: continue
+            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_para(n, len(pres))]))
+                               for p in cand}
+            comp[(w, grupo)] = set(niveles_pc(gente)[0])
+    gente_tot = sorted({p for w in range(len(SEM)) for p in trabajo[w]})
+    tot = collections.Counter({p: 0 for p in gente_tot})
+    semanas = collections.defaultdict(collections.Counter)      # persona -> semana -> veces con PC
+    asig = {}
+    def libre(p, w):
+        return semanas[p][w] == 0 and semanas[p][w - 1] == 0 and semanas[p][w + 1] == 0
+    def pen_k(k, q):
+        if q is None: return 400.0                               # semana con candidatos y sin PC
+        return 15.0 if (q not in comp[k] and comp[k]) else 0.0    # mejor quien hace la semana completa
+    def f_tot():
+        v = list(tot.values()); m = sum(v) / len(v)
+        rango = max(v) - min(v)
+        return sum((x - m) ** 2 for x in v) + 60 * max(0, rango - PC_RANGO) ** 2
+    claves = sorted(nec, key=lambda k: (len(nec[k]), rnd.random()))
+    for k in claves:
+        w = k[0]
+        ok = [p for p in nec[k] if libre(p, w)]
+        if any(p in comp[k] for p in ok): ok = [p for p in ok if p in comp[k]]
+        if not ok: asig[k] = None; continue
+        q = min(ok, key=lambda p: (tot[p], rnd.random())); asig[k] = q; tot[q] += nec[k][q]; semanas[q][w] += 1
+    def poner(k, q, signo):
+        if q is None: return
+        tot[q] += signo * nec[k][q]; semanas[q][k[0]] += signo
+    ftot_prev = [f_tot()]
+    keys = list(asig); N = 400000
+    for it in range(N):
+        T = 8.0 * (1 - it / N) + 0.01
+        if rnd.random() < 0.5:      # cambiar quién lo lleva una semana
+            k = rnd.choice(keys); old = asig[k]; new = rnd.choice(list(nec[k]) + [None])
+            if new == old: continue
+            poner(k, old, -1)
+            if new is not None and not libre(new, k[0]): poner(k, old, +1); continue
+            poner(k, new, +1); asig[k] = new
+            nuevo_total = f_tot()
+            delta = nuevo_total - ftot_prev[0] + pen_k(k, new) - pen_k(k, old)
+            if delta <= 0 or rnd.random() < math.exp(-delta / T): ftot_prev[0] = nuevo_total
+            else: poner(k, new, -1); poner(k, old, +1); asig[k] = old
+        else:                        # intercambiar los titulares de dos semanas del mismo turno
+            k1, k2 = rnd.sample(keys, 2); a1, a2 = asig[k1], asig[k2]
+            if a1 == a2 or a1 not in nec[k2] or a2 not in nec[k1]: continue
+            poner(k1, a1, -1); poner(k2, a2, -1)
+            if (a2 is not None and not libre(a2, k1[0])) or (a1 is not None and not libre(a1, k2[0])):
+                poner(k1, a1, +1); poner(k2, a2, +1); continue
+            poner(k1, a2, +1); poner(k2, a1, +1)
+            if (a2 is not None and semanas[a2][k1[0]] > 1) or (a1 is not None and semanas[a1][k2[0]] > 1) or \
+               (a2 is not None and (semanas[a2][k1[0] - 1] or semanas[a2][k1[0] + 1])) or (a1 is not None and (semanas[a1][k2[0] - 1] or semanas[a1][k2[0] + 1])):
+                poner(k1, a2, -1); poner(k2, a1, -1); poner(k1, a1, +1); poner(k2, a2, +1); continue
+            asig[k1], asig[k2] = a2, a1
+            nuevo_total = f_tot()
+            delta = nuevo_total - ftot_prev[0] + pen_k(k1, a2) + pen_k(k2, a1) - pen_k(k1, a1) - pen_k(k2, a2)
+            if delta <= 0 or rnd.random() < math.exp(-delta / T): ftot_prev[0] = nuevo_total
+            else:
+                poner(k1, a2, -1); poner(k2, a1, -1); poner(k1, a1, +1); poner(k2, a2, +1); asig[k1], asig[k2] = a1, a2
+    return dict(asig)
+
+PC_GLOBAL = os.environ.get('PC_GLOBAL', '1') == '1'
+PLAN_PC = plan_pc_global(int(os.environ.get('PLAN_SEED', '0'))) if PC_GLOBAL else plan_pc(int(os.environ.get('PLAN_SEED', '0')))
 
 def resolver(seed):
     rnd = random.Random(seed)
