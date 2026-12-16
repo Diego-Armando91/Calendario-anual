@@ -34,7 +34,9 @@ NC = 3 if FINDE else 2                                     # tareas por semana y
 PESOS = {'anual': dict(rep=6, mismo=3, var=0.4, iters=600000, g_ult=60, g_mismo=25, g_var=4),
          'norepetir': dict(rep=400, mismo=60, var=8, iters=600000, g_ult=100000, g_mismo=3000, g_var=200),
          'fijos': dict(rep=12, mismo=5, var=0.8, iters=900000, g_ult=60, g_mismo=25, g_var=4)}[MODO]
-if FINDE: PESOS.update(rep=PESOS['rep'] * 2.5, g_ult=PESOS['g_ult'] * 2.5)   # con finde hay más varios: se castiga más repetir
+if FINDE: PESOS.update(rep=PESOS['rep'] * 2.5, g_ult=PESOS['g_ult'] * 2.5)
+REP_X = float(os.environ.get('REP_X', '1'))     # subir el castigo a repetir la tarea del ciclo anterior
+PESOS.update(rep=PESOS['rep'] * REP_X, g_ult=PESOS['g_ult'] * REP_X)   # con finde hay más varios: se castiga más repetir
 VENTANA = 5        # ciclos hacia atrás/adelante que se miran para la variedad (≈ 2–3 semanas)
 def dist_pen(d, a, b, c):
     return a if d == 1 else b if d == 2 else c if d <= VENTANA else 0
@@ -170,7 +172,7 @@ def fds_exento(w, g):
     if dt.date(lun.year, 7, 1) <= lun <= dt.date(lun.year, 9, 3): return True
     return any((ww, gg) in VAC_SEM for ww in (w, w + 1) for gg in (g, None))
 def fds_pen(w, g):
-    return PESOS['g_ult'] if fds_exento(w, g) else FDS_W
+    return 0      # la tarea del finde no cuenta como repetición (con 1 persona absorbe tareas)
 
 def solo_finde(w, p):
     """trabaja el finde sin coincidir con nadie de su turno (allí hará varios)"""
@@ -383,7 +385,7 @@ def resolver(seed):
                 asig.setdefault((w, grupo, p), [None] * NC)[2] = t
                 nd = len(pres[p])
                 cnt_g[(grupo, p)][t] += nd; cnt_a[p][t] += nd; tot_g[(grupo, p)] += nd; tot_a[p] += nd
-                ahora[p].add(t); hist[p].append((w, t))
+                ahora[p].add(t)      # el finde no entra en el historial de repeticiones
         previo = ahora
     return asig, cnt_g, cnt_a, pc_horas, jpc
 
@@ -429,6 +431,7 @@ def uno_dia(w, g, ci, p):
 def parcial(w, g, ci, p):
     if ci == 2: return False
     pres = SLOT[(w, g, ci)]; return pres[p] < set().union(*pres.values())
+GRUPOS_ = ('MAÑANA', 'TARDE', 'NOCHE')
 def mejorar(asig, cnt_g, seed):
     rnd = random.Random(seed)
     tot = {k: sum(c.values()) for k, c in cnt_g.items()}
@@ -444,13 +447,16 @@ def mejorar(asig, cnt_g, seed):
     seq = collections.defaultdict(list)
     for (w, g, p), ts in asig.items():
         for ci, t in enumerate(ts):
-            if t: seq[p].append((w, ci, g))
+            if t and ci < 2: seq[p].append((w, ci, g))      # el finde no cuenta para repeticiones
     for p in seq: seq[p].sort()
     pos = {(p, w, ci): i for p, l in seq.items() for i, (w, ci, g) in enumerate(l)}
     def tarea(p, w, ci, g): return asig[(w, g, p)][ci]
     def rep_local(p, w, ci, g, t):
         if t == 'PRODUCT CARE': return 0
-        c = 0; i = pos[(p, w, ci)]; l = seq[p]
+        if ci == 2:      # finde: solo que no repita la de entre semana
+            return 10 ** 6 * sum(1 for gg in GRUPOS_ for tt in asig.get((w, gg, p), [None] * NC)[:2] if tt == t)
+        c = 10 ** 6 * sum(1 for gg in GRUPOS_ if NC > 2 and asig.get((w, gg, p), [None] * NC)[2] == t)
+        i = pos[(p, w, ci)]; l = seq[p]
         for j in range(max(0, i - VENTANA), min(len(l), i + VENTANA + 1)):
             if j == i: continue
             ww, cc, gg = l[j]
@@ -755,7 +761,7 @@ if FINDE:
     for j, l in enumerate(['PRUEBA CON FIN DE SEMANA (columna K y hoja MAPA DE CICLOS):',
                            'El fin de semana de mañana y tarde también lleva tarea y cuenta en el anual: 1 persona -> Varios; 2 -> Varios y Carga.',
                            'La tarea del finde no repite la de entre semana de esa misma semana.',
-                           'Tras el finde, el primer ciclo de la semana siguiente no arranca con la misma tarea (se permite en verano, 1-jul a 3-sep, o cubriendo vacaciones).',
+                           'La tarea del finde no cuenta como repetición (con 1 persona absorbe tareas): tras el finde se puede arrancar con Varios o Carga.',
                            'Quien va 1 solo día a un ciclo (1 o 2) no lleva tarea importante (Encajado 2, RFID o en blanco); si además trabaja el finde, ese ciclo queda en blanco.',
                            'MAPA DE CICLOS: Tarea 1 y Tarea 2 de cada semana; la del finde siempre en Tarea 2; si hay tres, no se apunta la del ciclo de 1 día.'], i + 2):
         ws.cell(j, 1, l).alignment = Alignment(wrap_text=True)

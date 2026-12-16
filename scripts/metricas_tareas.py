@@ -25,7 +25,8 @@ def metricas(g):
             if t != 'PRODUCT CARE' and any((w - 1, gg, p) in asig and asig[(w - 1, gg, p)][ci] == t for gg in GRUPOS): samec[p] += 1
     for p, l in seq.items():
         l.sort()
-        for a, b in zip(l, l[1:]):
+        lc = [x for x in l if x[1] < 2]      # el finde no cuenta como repetición
+        for a, b in zip(lc, lc[1:]):
             if a[2] == b[2] != 'PRODUCT CARE':
                 rep[p] += 1
                 reps.append((b[0], nice(p), b[3].capitalize(), a[2].lower(),
