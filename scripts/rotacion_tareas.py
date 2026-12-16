@@ -132,6 +132,8 @@ def resolver(seed):
     tot_g = collections.Counter(); tot_a = collections.Counter()
     pc_horas = collections.Counter()                                    # persona -> horas de PC en la tarde
     previo = collections.defaultdict(set)                               # persona -> tareas de la semana anterior
+    ultima = {}                                                         # persona -> última tarea (ciclo anterior, aunque sea de la semana pasada)
+    mismo_ciclo = {}                                                    # (persona, ciclo) -> tarea de ese ciclo la semana anterior
     asig = {}                                                           # (w, grupo, persona) -> [t1, t2]
     jpc = {}                                                            # w -> días en que Juanma lleva PC
     for w in range(len(SEM)):
@@ -170,8 +172,10 @@ def resolver(seed):
                 def coste(p, t):
                     key = (grupo, p)
                     c = 100 * cnt_g[key][t] / max(tot_g[key], 1) + 40 * cnt_a[p][t] / max(tot_a[p], 1)
-                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 5000
-                    if t in previo[p]: c += 600
+                    if ci == 1 and asig.get((w, grupo, p), [None])[0] == t and t != 'PRODUCT CARE': c += 100000
+                    if t != 'PRODUCT CARE' and ultima.get(p) == t: c += 100000      # nunca la misma tarea en dos ciclos seguidos
+                    if t != 'PRODUCT CARE' and mismo_ciclo.get((p, ci)) == t: c += 3000   # ni en el mismo ciclo de la semana anterior
+                    if t in previo[p]: c += 300
                     if not completo[p] and t in IMPORTANTES: c += 150
                     if completo[p] and t not in IMPORTANTES and any(not completo[q] for q in resto_p): c += 60
                     if t == 'PRODUCT CARE': c += 1000      # el PC solo para quien lo lleva toda la semana
@@ -185,7 +189,7 @@ def resolver(seed):
                     asig.setdefault((w, grupo, p), [None, None])[ci] = t
                     nd = len(pres[p])
                     cnt_g[(grupo, p)][t] += nd; cnt_a[p][t] += nd; tot_g[(grupo, p)] += nd; tot_a[p] += nd
-                    ahora[p].add(t)
+                    ahora[p].add(t); ultima[p] = t; mismo_ciclo[(p, ci)] = t
                     if t == 'PRODUCT CARE':
                         if grupo == 'MAÑANA' and p == 'JUANMA': jpc.setdefault(w, set()).update(pres[p])
                         if grupo == 'TARDE':
