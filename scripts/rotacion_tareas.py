@@ -10,7 +10,7 @@ Reglas (pactadas con Diego):
   quien va el ciclo completo; a quien va solo parte del ciclo, mejor Encajado 2 o RFID.
 - Product care: una persona que trabaje los 5 días (lunes a viernes) en ese turno y lo mantiene toda la semana. En la mañana lo
   puede llevar Juanma (entonces nadie más de la mañana); la tarde siempre tiene su Product care si son 4 o más.
-- Product care: si no hay nadie de 5 días, alguien de L-M-J-V (está en los dos ciclos); si nadie está en los dos ciclos, no se fuerza
+- Product care: lo lleva quien hace la semana completa; si no hay, alguien de 4 días con al menos 2 en cada ciclo; si no hay nadie así, no se fuerza. Nunca dos semanas seguidas de PC, ni cambiando de turno. Nadie se aleja más de una semana de lo justo.
   y esa tarea pasa a Encajado 2. Nadie se aleja más de una semana de PC (5 días; en la tarde, 40 h) de lo que le toca por sus días.
 - Entre ciclo 1 y 2 se cambia de tarea (salvo Product care) y no se repite tarea de una semana a la siguiente.
 - Variedad: en 2–3 semanas seguidas cada uno debe pasar por las distintas tareas del apoyo (se castiga repetir una tarea en los
@@ -180,17 +180,20 @@ def solo_finde(w, p):
         if p in pres: return max(sum(1 for q in pres if d in pres[q]) for d in (5, 6)) <= 1
     return False
 
+def niveles_pc(gente):
+    """(semana completa, 4 días): semana completa = trabaja todos los días que se abren esa semana (5, o 4 si hay cierre);
+    4 días = al menos 4 y al menos 2 en cada ciclo (o el ciclo entero si ese ciclo tiene un solo día abierto)."""
+    act = set().union(*gente.values()) if gente else set()
+    comp = [p for p, ds in gente.items() if len(ds) >= 4 and ds >= act]
+    cuatro = [p for p, ds in gente.items() if p not in comp and len(ds) >= 4 and
+              all(len(ds & set(c)) >= min(2, len(act & set(c))) for c in CICLOS)]
+    return comp, cuatro
+
 def candidatos_pc(gente):
-    """Quién puede llevar el Product care: alguien de 5 días; si no hay, alguien de L-M-J-V (está en los dos ciclos);
-    si no, quien más días tenga estando en los dos ciclos. Si nadie está en los dos ciclos, no se fuerza PC."""
-    cinco = [p for p, ds in gente.items() if len(ds) == 5]
-    if cinco: return cinco
-    ambos = {p: ds for p, ds in gente.items() if ds & {0, 1, 2} and ds & {3, 4}}
-    lmjv = [p for p, ds in ambos.items() if {0, 1, 3, 4} <= ds]
-    if lmjv: return lmjv
-    if not ambos: return []
-    m = max(len(ds) for ds in ambos.values())
-    return [p for p, ds in ambos.items() if len(ds) == m]
+    """Quién puede llevar el Product care: quien hace la semana completa; si no hay, alguien de 4 días con al menos 2 en cada ciclo.
+    Si no hay nadie así, no se fuerza PC."""
+    comp, cuatro = niveles_pc(gente)
+    return comp + cuatro
 
 def tareas_para(n, slots):
     base = ['VARIOS'] if n <= 1 else TAREAS[:min(n, 6)]
@@ -199,11 +202,13 @@ def tareas_para(n, slots):
     while len(lst) < slots: lst.append(extra.pop(0) if extra else 'ENCAJADO 2')
     return lst
 
+PC_NIVEL = float(os.environ.get('PC_NIVEL', '20'))   # preferir a los de 5 días (sin pasar por encima del reparto justo)
 def plan_pc(seed=0):
     """Reparte el Product care de todo el año por turnos: primero la mañana (para saber cuándo lo lleva Juanma),
     luego noche y tarde. Iguala la carga (días; en la tarde, horas) en proporción a las semanas de cada uno en el turno
     y evita repetir dos semanas seguidas."""
     rnd = random.Random(seed); plan = {}; jdias = {}
+    pcsem = collections.defaultdict(set)      # persona -> semanas con PC (cualquier turno)
     sem_en = collections.Counter()
     nec = {}
     for w in range(len(SEM)):
@@ -235,7 +240,7 @@ def plan_pc(seed=0):
             return len(ds)
         UNIDAD = 40 if grupo == 'TARDE' else 5          # una semana de PC: 5 días (en la tarde, 40 h)
         gente_g = sorted({p for w in semanas for p in nec[(w, grupo)]})
-        carga = collections.Counter(); asignado = {}
+        carga = collections.Counter(); asignado = {}; mias = collections.defaultdict(set)
         cdias = collections.Counter()                    # días de PC (en la tarde se igualan días y horas)
         def justo(cg, unidad):
             """lo que le toca a cada uno: el total repartido según sus días en el turno (y, en 'fijos', algo menos a los fijos)"""
@@ -251,9 +256,18 @@ def plan_pc(seed=0):
                 d = (cg[q] - j[q]) / unidad
                 c += d * d + 200 * max(0, abs(d) - 0.7) ** 2      # nadie más de una semana lejos de lo suyo
             return c
+        def bloqueado(w, q):
+            # nunca dos semanas seguidas de PC, ni cambiando de turno
+            return any(x in pcsem[q] or (x in mias[q]) for x in (w - 1, w + 1))
+        COMP = {w: set(niveles_pc(grupos_semana(w)[grupo])[0]) for w in semanas}
+        def cinco(w, q): return q in COMP[w]
+        def mal_nivel(w):
+            q = asignado.get(w)
+            libres = [r for r in nec[(w, grupo)] if not bloqueado(w, r)]
+            if q is None: return 10      # semana con candidatos y sin PC: se reordenan las de alrededor para dejar a alguien libre
+            return 1 if (not cinco(w, q) and any(cinco(w, r) for r in libres)) else 0
         def obj():
-            cons = sum((3 if asignado[w] == 'JUANMA' else 1) for w in asignado if asignado.get(w + 1) == asignado[w])
-            c = desv(carga, UNIDAD) + 0.5 * cons
+            c = desv(carga, UNIDAD) + PC_NIVEL * sum(mal_nivel(w) for w in semanas)
             if grupo == 'TARDE': c += desv(cdias, 5)
             return c
         for w in sorted(semanas, key=lambda w: (len(nec[(w, grupo)]), rnd.random())):
@@ -261,24 +275,46 @@ def plan_pc(seed=0):
                 v = (carga[q] + peso(w, q)) / max(dias_en[(grupo, q)], 1) * (1 - 0.15 * objetivo_pc(q))
                 if asignado.get(w - 1) == q or asignado.get(w + 1) == q: v *= 1.5
                 return v + rnd.random() * 1e-6
-            q = min(nec[(w, grupo)], key=c0); asignado[w] = q; carga[q] += peso(w, q); cdias[q] += len(nec[(w, grupo)][q])
+            libres = [r for r in nec[(w, grupo)] if not bloqueado(w, r)]
+            if any(cinco(w, r) for r in libres): libres = [r for r in libres if cinco(w, r)]
+            if not libres: asignado[w] = None; continue
+            q = min(libres, key=c0); asignado[w] = q; mias[q].add(w); carga[q] += peso(w, q); cdias[q] += len(nec[(w, grupo)][q])
         best = obj()
         for _ in range(30000):
-            w = rnd.choice(semanas); old = asignado[w]; new = rnd.choice(list(nec[(w, grupo)]))
-            if new == old: continue
-            carga[old] -= peso(w, old); carga[new] += peso(w, new); asignado[w] = new
-            cdias[old] -= len(nec[(w, grupo)][old]); cdias[new] += len(nec[(w, grupo)][new])
+            w = rnd.choice(semanas); old = asignado[w]; new = rnd.choice(list(nec[(w, grupo)]) + [None])
+            if new == old or (new is not None and bloqueado(w, new)): continue
+            def mover(a, b):
+                if a is not None: carga[a] -= peso(w, a); cdias[a] -= len(nec[(w, grupo)][a]); mias[a].discard(w)
+                if b is not None: carga[b] += peso(w, b); cdias[b] += len(nec[(w, grupo)][b]); mias[b].add(w)
+                asignado[w] = b
+            mover(old, new)
             o = obj()
             if o <= best: best = o
-            else:
-                carga[new] -= peso(w, new); carga[old] += peso(w, old); asignado[w] = old
-                cdias[new] -= len(nec[(w, grupo)][new]); cdias[old] += len(nec[(w, grupo)][old])
+            else: mover(new, old)
         for w, q in asignado.items():
             plan[(w, grupo)] = q
+            if q is not None: pcsem[q].add(w)
             if grupo == 'MAÑANA' and q == 'JUANMA': jdias[w] = nec[(w, grupo)][q]
+    # reparación entre turnos: semana sin PC cuyo candidato está bloqueado por su PC de una semana vecina en otro turno
+    def semanas_de(q): return {ww for (ww, gg), qq in plan.items() if qq == q}
+    for (w, grupo), q0 in list(plan.items()):
+        if q0 is not None or not nec.get((w, grupo)): continue
+        hecho = False
+        for q in nec[(w, grupo)]:
+            if hecho or q == 'JUANMA': continue
+            vec = [(ww, gg) for (ww, gg), qq in plan.items() if qq == q and abs(ww - w) == 1]
+            if len(vec) != 1: continue
+            (ww, gg), = vec
+            comp_v = niveles_pc(grupos_semana(ww)[gg])[0]
+            for r in nec[(ww, gg)]:
+                if r in (q, 'JUANMA') or (q in comp_v and r not in comp_v): continue
+                if {ww - 1, ww + 1} & (semanas_de(r) - {ww}): continue
+                plan[(ww, gg)] = r
+                if {w - 1, w + 1} & semanas_de(q): plan[(ww, gg)] = q; continue
+                plan[(w, grupo)] = q; hecho = True; break
     return plan
 
-PLAN_PC = plan_pc()
+PLAN_PC = plan_pc(int(os.environ.get('PLAN_SEED', '0')))
 
 def resolver(seed):
     rnd = random.Random(seed)
@@ -305,7 +341,7 @@ def resolver(seed):
             # Product care de la semana
             necesita = any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info)
             pc = PLAN_PC.get((w, grupo))
-            if necesita and pc is None:
+            if necesita and pc is None and (w, grupo) not in PLAN_PC:
                 cand = candidatos_pc(gente)
                 def coste_pc(p):
                     if grupo == 'TARDE': return pc_horas[p] / max(tot_g[(grupo, p)], 1) + (5 if 'PRODUCT CARE' in previo[p] else 0) + rnd.random() * 0.01
