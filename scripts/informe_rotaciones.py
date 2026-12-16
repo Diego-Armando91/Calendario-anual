@@ -59,15 +59,17 @@ H2 = ParagraphStyle('h2', parent=ss['Heading2'], fontSize=13, textColor=colors.H
 B_ = ParagraphStyle('b', parent=ss['BodyText'], fontSize=9.6, leading=13.2)
 SM = ParagraphStyle('sm', parent=B_, fontSize=8, leading=10.3, textColor=colors.HexColor('#444444'))
 VERDE, ROJO, GRIS = colors.HexColor('#E2EFDA'), colors.HexColor('#FCE4D6'), colors.HexColor('#F2F2F2')
-def tbl(data, widths, fs=8.4, hl=(), head='#DCE6F1'):
+def tbl(data, widths, fs=8.4, hl=(), head='#DCE6F1', pad=2.2):
     t = Table(data, colWidths=widths, repeatRows=1)
     st = [('FONT', (0, 0), (-1, -1), 'Helvetica', fs), ('FONT', (0, 0), (-1, 0), 'Helvetica-Bold', fs),
           ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(head)), ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#B0B0B0')),
           ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('ALIGN', (1, 1), (-1, -1), 'CENTER'),
-          ('TOPPADDING', (0, 0), (-1, -1), 2.2), ('BOTTOMPADDING', (0, 0), (-1, -1), 2.2)]
+          ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad)]
     for c, r, col in hl: st.append(('BACKGROUND', (c, r), (c, r), col))
     t.setStyle(TableStyle(st)); return t
 P = lambda x, st=B_: Paragraph(x, st)
+H2c = ParagraphStyle('h2c', parent=H2, fontSize=12, spaceBefore=5, spaceAfter=3)
+Bc = ParagraphStyle('bc', parent=B_, fontSize=9.2, leading=11.6, spaceAfter=2)
 pt = lambda x: f'{x:.1f}'.replace('.', ',')
 
 s = [P('Rotación de tareas 2027 — comparación de las dos opciones', H1),
@@ -105,39 +107,39 @@ s.append(tbl([[P(c, SM) if i == 0 and j > 0 else c for i, c in enumerate(r)] for
 s.append(P('Verde: la opción que sale mejor en esa fila; rojo, la peor. «Puntos de %»: diferencia entre el compañero que más y el que menos días dedica a una tarea '
            '(en % de sus días), dentro de su turno y sin contar el product care, que es igual en las dos.', SM))
 
-def tabla_rangos(R):
+def tabla_rangos(R, pad=2.2):
     data = [['Tarea', 'Mañana', 'Tarde', 'Noche']]
     for t in ['VARIOS', 'CARGA', 'ENCAJADO', 'ENCAJADO 2', 'PRODUCT CARE']:
         row = [t.capitalize()]
         for G in ('MAÑANA', 'TARDE', 'NOCHE'):
             d, lo, hi = R['rng'][(G, t)]; row.append(f"{pt(d)}  ({lo:.0f}–{hi:.0f} %)")
         data.append(row)
-    return tbl(data, [3.4 * cm, 4.5 * cm, 4.5 * cm, 4.5 * cm])
+    return tbl(data, [3.4 * cm, 4.5 * cm, 4.5 * cm, 4.5 * cm], pad=pad)
 
 # --- opción A
 s += [PageBreak(), P('Opción A — manda el reparto anual', H1)]
-s += [P('Cómo se hace', H2), P('Primero se reparte semana a semana y después se prueban cientos de miles de intercambios de tareas entre dos compañeros del mismo '
+s += [P('Cómo se hace', H2c), P('Primero se reparte semana a semana y después se prueban cientos de miles de intercambios de tareas entre dos compañeros del mismo '
                               'ciclo; se acepta el cambio si el año queda más igualado sin romper las reglas de base. Repetir la tarea del ciclo anterior '
-                              'solo se penaliza un poco, así que se permite cuando ayuda a igualar el año.')]
-s += [P('Pros', H2)]
+                              'solo se penaliza un poco, así que se permite cuando ayuda a igualar el año.', Bc)]
+s += [P('Pros', H2c)]
 for x in ['<b>El año queda muy igualado</b>: en varios y carga la diferencia entre compañeros del mismo turno es de unos 2–4 puntos de %.',
           'Todos hacen prácticamente las mismas veces cada tarea a lo largo del año, que es lo que más cuenta en las cuentas anuales.',
           'Las repeticiones son pocas y casi todas al cambiar de semana, muchas después de días sin tarea (vacaciones o libranzas) o al cubrir otro turno.']:
-    s.append(P('• ' + x))
-s += [P('Contras y problemas', H2)]
+    s.append(P('• ' + x, Bc))
+s += [P('Contras y problemas', H2c)]
 for x in [f"<b>{len(A['reps'])} veces alguien repite la tarea del ciclo anterior</b> (lista abajo).",
           f"{A['samec']} veces alguien repite en el mismo ciclo la tarea de la semana anterior (por ejemplo, carga el ciclo 1 dos semanas seguidas).",
           f"En {A['menor']} ciclos del año alguien que va el ciclo completo lleva encajado 2 o RFID mientras otro que va solo parte lleva una importante."]:
-    s.append(P('• ' + x))
-s += [P('Reparto anual: diferencia entre compañeros de un mismo turno', H2), tabla_rangos(A)]
-s += [P('Las 18 repeticiones de un ciclo al siguiente', H2) if len(A['reps']) == 18 else P(f"Las {len(A['reps'])} repeticiones de un ciclo al siguiente", H2)]
+    s.append(P('• ' + x, Bc))
+s += [P('Reparto anual: diferencia entre compañeros de un mismo turno', H2c), tabla_rangos(A, pad=1.5)]
+s += [P('Las 18 repeticiones de un ciclo al siguiente', H2c) if len(A['reps']) == 18 else P(f"Las {len(A['reps'])} repeticiones de un ciclo al siguiente", H2c)]
 data = [['Persona', 'Turno', 'Tarea', 'De', 'A', 'Tras libranza', 'Otro turno']]
 hl = []
 for i, r in enumerate(A['reps'], 1):
     data.append(list(r[1:]))
     if r[6] == 'sí': hl.append((5, i, VERDE))
     if r[7] == 'sí': hl.append((6, i, VERDE))
-s.append(tbl(data, [2.4 * cm, 2 * cm, 2.1 * cm, 3 * cm, 3 * cm, 2.6 * cm, 2.6 * cm], fs=8, hl=hl))
+s.append(tbl(data, [2.4 * cm, 2 * cm, 2.1 * cm, 3 * cm, 3 * cm, 2.6 * cm, 2.6 * cm], fs=7.8, hl=hl, pad=1.3))
 s.append(P('«Tras libranza»: entre un ciclo y otro hubo al menos un ciclo sin tarea (libranza, vacaciones o fin de semana); son las menos molestas. '
            '«Otro turno»: la persona estaba esa semana en un turno que no es el suyo habitual.', SM))
 
