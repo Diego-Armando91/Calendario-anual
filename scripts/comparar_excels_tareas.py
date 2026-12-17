@@ -27,6 +27,14 @@ def base_calendario(src):
     return g
 
 
+DIAS_RE = re.compile(r'(\s*(,|\bY\b|LUNES|MARTES|MI[EÉ]RCOLES|JUEVES|VIERNES))+$')
+def norm_tarea(x):
+    if not isinstance(x, str): return None
+    x = x.strip().upper().split(' / ')[0]
+    x = DIAS_RE.sub('', x)
+    return re.sub(r'(?<=[A-Z])[12]$', '', x).strip()
+
+
 def leer_tareas(src, g, con_finde):
     wb = openpyxl.load_workbook(src)
     cal = wb['CALENDARIO']
@@ -50,7 +58,7 @@ def leer_tareas(src, g, con_finde):
         grupo = g['GRUPO'].get(m.group(3))
         if not grupo: continue
         vals = [cal.cell(r, 2).value, cal.cell(r, 3).value, cal.cell(r, 11).value if con_finde else None]
-        vals = [re.sub(r'\s*(JUEVES|VIERNES)$|(?<=[A-Z])[12]$', '', x.strip().upper()) if isinstance(x, str) else None for x in vals]   # «carga jueves» = carga
+        vals = [norm_tarea(x) for x in vals]   # «carga jueves» = carga; «varios lunes / carga miércoles» = la primera
         vals = [x if x in g['TAREAS'] else None for x in vals]
         if not any(vals): continue
         k = (cur, grupo, p)
