@@ -4,13 +4,13 @@
 El product care no cuenta como encajado. Con 'finde', la tarea del finde (columna K) también cuenta en los tramos."""
 import sys, collections, datetime as dt
 SRC, OUT = sys.argv[1:3]
+FINDE = len(sys.argv) > 3 and sys.argv[3] == 'finde'      # (antes de base_calendario, que pisa sys.argv)
 from comparar_excels_tareas import base_calendario, leer_tareas, MESES
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 g = base_calendario('../data/Calendario_2027_tareas_A_finde.xlsx')
 SEM, nice, CIC = g['SEM'], g['nice'], g['CICLOS']
-FINDE = len(sys.argv) > 3 and sys.argv[3] == 'finde'
 a = leer_tareas(SRC, g, FINDE)
 GR = ('MAÑANA', 'TARDE', 'NOCHE')
 DN = ['lun', 'mar', 'mié', 'jue', 'vie']
