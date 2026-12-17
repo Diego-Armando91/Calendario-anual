@@ -231,7 +231,7 @@ def tareas_para(n, slots):
     while len(lst) < slots: lst.append(extra.pop(0) if extra else 'ENCAJADO 2')
     return lst
 
-TARDE3 = os.environ.get('TARDE3', '1') == '1'
+TARDE3 = os.environ.get('TARDE3', '0') == '1'      # (desactivado: con 3 en la tarde son varios, carga y product care)
 def tareas_g(grupo, n, slots):
     """tareas del ciclo; en la tarde, con 3 o menos no hay product care: el del PC hace encajado (Juanma se va y se quedan 3)"""
     lst = tareas_para(n, slots)
