@@ -7,6 +7,10 @@ Reglas (pactadas con Diego):
 - Tareas según cuántos coinciden (el día de más gente del ciclo), fórmula de Diego (ORDEN_PC=1): 2 -> Varios, Carga;
   3 -> + Product care; 4 -> + Encajado; 5 -> + Encajado 2; 6 (Juanma 3 h con la tarde) -> + RFID. Quien lleva el PC lo
   mantiene toda la semana (no se parte). Con ORDEN_PC=0, la fórmula antigua: 3 -> + Encajado; 4 -> + Product care.
+- Cobertura día a día (COBERTURA=1): cada día del ciclo, los que están deben tener varios y carga (con 3, además PC o encajado;
+  con 4, los dos). Las importantes van a quien hace el ciclo entero; encajado 2 / RFID a quien falta algún día. Si algún día
+  del ciclo solo quedan 2 y uno lleva el PC, ese ciclo esos dos hacen varios y carga (el PC se deja ese ciclo).
+- PC en semanas con cierre o festivo: quien más días trabaja entre semana.
 - Todos los que van algún día del ciclo llevan tarea; las importantes (Varios, Carga, Encajado, Product care) se dan antes a
   quien va el ciclo completo; a quien va solo parte del ciclo, mejor Encajado 2 o RFID.
 - Product care: una persona que trabaje los 5 días (lunes a viernes) en ese turno y lo mantiene toda la semana. En la mañana lo
@@ -187,7 +191,10 @@ def niveles_pc(gente):
     """(semana completa, 4 días): semana completa = trabaja todos los días que se abren esa semana (5, o 4 si hay cierre);
     4 días = al menos 4 y al menos 2 en cada ciclo (o el ciclo entero si ese ciclo tiene un solo día abierto)."""
     act = set().union(*gente.values()) if gente else set()
-    comp = [p for p, ds in gente.items() if len(ds) >= min(4, len(act)) and len(ds) >= 2 and ds >= act]   # con festivo: todos los días abiertos
+    comp = [p for p, ds in gente.items() if len(ds) >= 4 and ds >= act]
+    if len(act) < 5 and not comp and gente:      # semana con cierre o festivo: quien más días trabaja entre semana
+        mx = max(len(ds) for ds in gente.values())
+        if mx >= 2: comp = [p for p, ds in gente.items() if len(ds) == mx]
     cuatro = [p for p, ds in gente.items() if p not in comp and len(ds) >= 4 and
               all(len(ds & set(c)) >= min(2, len(act & set(c))) for c in CICLOS)]
     return comp, cuatro
@@ -197,6 +204,11 @@ def candidatos_pc(gente):
     Si no hay nadie así, no se fuerza PC."""
     comp, cuatro = niveles_pc(gente)
     return comp + cuatro
+
+SOLO_DOS = os.environ.get('SOLO_DOS', '1') == '1'
+def solo_dos(pres, p):
+    """algún día del ciclo en que va p solo están 2: ese ciclo hacen varios y carga, sin product care"""
+    return SOLO_DOS and any(sum(1 for q in pres if d in pres[q]) <= 2 for d in pres[p])
 
 def tareas_para(n, slots):
     base = ['VARIOS'] if n <= 1 else TAREAS[:min(n, 6)]
@@ -338,7 +350,7 @@ def plan_pc_global(seed=0):
             if not any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info): continue
             cand = candidatos_pc(gente)
             if not cand: continue
-            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_para(n, len(pres))]))
+            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_para(n, len(pres)) and not solo_dos(pres, p)]))
                                for p in cand}
             comp[(w, grupo)] = set(niveles_pc(gente)[0])
     gente_tot = sorted({p for w in range(len(SEM)) for p in trabajo[w]})
@@ -660,6 +672,7 @@ print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 # ---------- PASO 1 (prueba por partes): solo product care para todos + rotación limpia de Juanma (central) y Chema en la mañana
 PASO = os.environ.get('PASO', '')
 PASO_N = PASO
+UNO_SUAVE = os.environ.get('UNO_SUAVE', '0') == '1'; W_UNO = float(os.environ.get('W_UNO', '150'))   # 1 día al ciclo: importante solo si hace falta
 if PASO in ('1', '2', '3', '4', '5'):
     FIJOS_M = ['JUANMA', 'CHEMA']
     ORDEN_T = ['VARIOS', 'CARGA', 'ENCAJADO']          # el orden de la rueda
@@ -676,8 +689,9 @@ if PASO in ('1', '2', '3', '4', '5'):
                 n = max(sum(1 for p in pres if d in pres[p]) for d in dias)
                 lst = tareas_para(n, len(pres)); activos = set().union(*pres.values())
                 pc = PLAN_PC.get((w, grupo))
+                if pc in pres and solo_dos(pres, pc): pc = None      # algún día quedan 2: varios y carga todo el ciclo, sin PC
                 uno = {p: (ci == 0 or FINDE) and len(pres[p]) == 1 and len(activos) > 1 for p in pres}
-                elig = sum(1 for p in pres if not uno[p]); imp = [t for t in lst if t in IMPORTANTES]
+                elig = len(pres) if UNO_SUAVE else sum(1 for p in pres if not uno[p]); imp = [t for t in lst if t in IMPORTANTES]
                 if pc in pres and 'PRODUCT CARE' in imp and (ORDEN_PC or 'ENCAJADO' in imp):   # el PC no se parte
                     imp.remove('PRODUCT CARE'); imp.insert(0 if ORDEN_PC else imp.index('ENCAJADO'), 'PRODUCT CARE')
                 while len(imp) > elig:
@@ -696,7 +710,31 @@ if PASO in ('1', '2', '3', '4', '5'):
             if k in BASE_FIJA: nuevo[k] = list(BASE_FIJA[k])
             else: del nuevo[k]
     PEN_HUECO = int(os.environ.get('PEN_HUECO', '80')); PEN_ACTIVA = [False]
+    COBERTURA = os.environ.get('COBERTURA', '1') == '1'; PROCESADOS = set(); W_COB = float(os.environ.get('W_COB', '400'))
+    def pen_cob(w, G, ci, FJ_, asig_fj):
+        # cada día del ciclo: varios y carga cubiertos (y PC/encajado con 3, y los dos con 4) por los que están ese día;
+        # las importantes, mejor a quien va el ciclo entero
+        if ci == 2 or (w, G, ci) not in info_c: return 0
+        pres, lst, activos, uno = info_c[(w, G, ci)]
+        def tk(q): return asig_fj[q] if q in asig_fj else (nuevo.get((w, G, q)) or [None] * NC)[ci]
+        hay_pc = 'PRODUCT CARE' in {tk(q) for q in pres}
+        c = 0
+        for d in activos:
+            pr_d = [q for q in pres if d in pres[q]]; k = len(pr_d)
+            if k < 2: continue
+            tiene = {tk(q) for q in pr_d}
+            falta = [W_COB for t in ('VARIOS', 'CARGA') if t not in tiene]
+            if k >= 3 and not ({'PRODUCT CARE', 'ENCAJADO'} & tiene): falta.append(W_COB * 0.4)
+            if k >= 4 and hay_pc and 'ENCAJADO' not in tiene: falta.append(W_COB * 0.3)
+            libres = sum(1 for q in pr_d if q not in FJ_ and q not in PROCESADOS and not tk(q))
+            falta.sort(); c += sum(falta[:max(0, len(falta) - libres)])
+        for q in pres:
+            t = tk(q)
+            if t in ('VARIOS', 'CARGA', 'ENCAJADO') and not pres[q] >= activos:
+                c += (W_UNO if uno[q] else 0) + (6 if t == 'ENCAJADO' else 12)   # mejor a quien va el ciclo entero
+        return c
     def pen_hueco(w, G, ci, FJ_, asig_fj):
+        if COBERTURA: return pen_cob(w, G, ci, FJ_, asig_fj)
         # tarea sin hacer mientras alguien del ciclo está en blanco
         if ci == 2 or int(PASO_N) < 5 or not PEN_ACTIVA[0] or (w, G, ci) not in info_c: return 0
         pres, lst, activos, uno = info_c[(w, G, ci)]
@@ -737,7 +775,8 @@ if PASO in ('1', '2', '3', '4', '5'):
                 fijo = (nuevo.get((w, G, p)) or [None] * NC)[ci]
                 if fijo: res[p] = [fijo]; continue
                 ts = sorted(set(lst), key=lambda t: TAREAS.index(t))
-                if uno[p]: ts = [t for t in ts if t not in IMPORTANTES] + [None]   # 1 día: tarea menor o en blanco
+                if uno[p] and not UNO_SUAVE: ts = [t for t in ts if t not in IMPORTANTES] + [None]   # 1 día: tarea menor o en blanco
+                elif uno[p]: ts = ts + [None]
                 elif int(PASO_N) >= 5: ts = ts + [None]                             # si los rotativos ya lo cubren todo
                 res[p] = ts
             return res
@@ -771,6 +810,7 @@ if PASO in ('1', '2', '3', '4', '5'):
             for p, t in zip(FJ, combo):
                 if t: nuevo.setdefault((w, G, p), [None] * NC)[ci] = t
         print('PASO: rueda', G, FJ, 'coste', c)
+        PROCESADOS.update(FJ)
     ROT_PRIMERO = int(PASO_N) >= 4 and os.environ.get('ROT_PRIMERO', '1') == '1'
     if not ROT_PRIMERO:
         for G, FJ in RUEDAS: rueda(G, FJ)
@@ -808,7 +848,7 @@ if PASO in ('1', '2', '3', '4', '5'):
                 if fijo: res[p] = [fijo]; continue
                 ocup = {(nuevo.get((w, G, q)) or [None] * NC)[ci] for q in pres if q not in FJ} - {None}
                 ts = sorted(set(lst) - ocup, key=lambda t: TAREAS.index(t))
-                if uno[p]: ts = [t for t in ts if t not in IMPORTANTES]
+                if uno[p] and not UNO_SUAVE: ts = [t for t in ts if t not in IMPORTANTES]
                 res[p] = ts + [None]
             return res
         nF = len(FJ)
@@ -839,8 +879,9 @@ if PASO in ('1', '2', '3', '4', '5'):
             for p, t in zip(FJ, combo):
                 if t: nuevo.setdefault((w, grp(w, p), p), [None] * NC)[ci] = t
         print('PASO: rueda rotativa', FJ, 'coste', c)
+        PROCESADOS.update(FJ)
     if int(PASO_N) >= 4: rueda_rot(['BEA', 'DENIA'])
-    RONDAS = int(os.environ.get('RONDAS', '2')) if int(PASO_N) >= 5 else 1
+    RONDAS = int(os.environ.get('RONDAS', '3')) if int(PASO_N) >= 5 else 1
     ROT5_ANTES = os.environ.get('ROT5_ANTES', '0') == '1'
     if int(PASO_N) >= 5 and ROT5_ANTES:
         rueda_rot(['ESTHER', 'DAVID P']); rueda_rot(['DIEGO ARMANDO', 'LORENA'])
@@ -870,7 +911,7 @@ if PASO in ('1', '2', '3', '4', '5'):
     def vale(q, w, G, ci, t, quitar=None):
         if t is None: return True
         pres, lst, activos, uno = info_c[(w, G, ci)]
-        if uno[q] and t in IMPORTANTES: return False
+        if uno[q] and t in IMPORTANTES and not UNO_SUAVE: return False
         if t == 'PRODUCT CARE': return False
         semana = {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC) if (gg, c) != (G, ci)} - {None}
         if t in semana: return False
@@ -880,6 +921,41 @@ if PASO in ('1', '2', '3', '4', '5'):
         if sig and t_de(sig[0][0], sig[0][2], q, sig[0][1]) == t: return False
         return True
     RELLENAR = os.environ.get('RELLENAR', '0') == '1'; rellenos = []
+    # 4a) intercambios dentro de cada ciclo para que cada día estén varios y carga (sin crear repeticiones)
+    if COBERTURA and int(PASO_N) >= 5:
+        mejoras = 0
+        for vuelta in range(4):
+            cambio = False
+            for (w, G, ci), (pres, lst, activos, uno) in info_c.items():
+                if ci == 2: continue
+                base = pen_cob(w, G, ci, set(), {})
+                if base < W_COB * 0.3: continue
+                gente = list(pres)
+                for i in range(len(gente)):
+                    for j in range(len(gente)):
+                        q, r_ = gente[i], gente[j]
+                        tq, tr = t_de(w, G, q, ci), t_de(w, G, r_, ci)
+                        if 'PRODUCT CARE' in (tq, tr): continue
+                        if i < j and tq != tr:     # intercambio
+                            nuevo.setdefault((w, G, q), [None] * NC); nuevo.setdefault((w, G, r_), [None] * NC)
+                            nuevo[(w, G, q)][ci], nuevo[(w, G, r_)][ci] = None, None
+                            ok = vale(q, w, G, ci, tr) and vale(r_, w, G, ci, tq)
+                            nuevo[(w, G, q)][ci], nuevo[(w, G, r_)][ci] = tr, tq
+                            if ok and pen_cob(w, G, ci, set(), {}) < base - 1:
+                                base = pen_cob(w, G, ci, set(), {}); mejoras += 1; cambio = True
+                            else:
+                                nuevo[(w, G, q)][ci], nuevo[(w, G, r_)][ci] = tq, tr
+                        elif i == j:                 # cambiar a una tarea que falta
+                            for u in lst:
+                                if u == tq or u == 'PRODUCT CARE' or u in {t_de(w, G, x, ci) for x in pres}: continue
+                                nuevo.setdefault((w, G, q), [None] * NC)[ci] = None
+                                ok = vale(q, w, G, ci, u)
+                                nuevo[(w, G, q)][ci] = u
+                                if ok and pen_cob(w, G, ci, set(), {}) < base - 1:
+                                    base = pen_cob(w, G, ci, set(), {}); mejoras += 1; cambio = True; tq = u
+                                else: nuevo[(w, G, q)][ci] = tq
+            if not cambio: break
+        print('PASO: intercambios de cobertura', mejoras)
     YA = {'BEA', 'DENIA', 'JUANMA', 'CHEMA', 'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'} | (
         {'ESTHER', 'DAVID P', 'DIEGO ARMANDO', 'LORENA', 'ARMANDO', 'RUBEN S', 'JUANMA V'} if int(PASO_N) >= 5 else set())
     if int(PASO_N) >= 4:
