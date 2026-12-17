@@ -214,7 +214,7 @@ for k in range(len(etiquetas)):
     x.alignment = Alignment(horizontal='center'); x.fill = SUB_FILL
 
 # leyenda: se actualiza el significado del borde rojo y se añade el naranja
-fila_ley = next(r for r in range(rt, ws.max_row + 1) if ws.cell(r, 1).value == 'ciclos distintos')
+fila_ley = next(r for r in range(rt, ws.max_row + 1) if ws.cell(r, 1).value in ('ciclos distintos', 'repetición real'))
 ws.cell(fila_ley, 1).value = 'repetición real'
 ws.cell(fila_ley, 2).value = ('Borde rojo: dos personas del mismo turno con la misma tarea en el mismo ciclo y algún día en común. '
                              'Las repeticiones justificadas (no coinciden ningún día) no se marcan: están en la hoja «Repeticiones».')
