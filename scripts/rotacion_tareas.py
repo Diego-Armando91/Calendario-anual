@@ -171,6 +171,20 @@ def descolgado(w, p, ds_ciclo, activos):
     """en la prueba con fin de semana: quien va 1 solo día a un ciclo y además trabaja el finde se queda sin tarea en ese ciclo"""
     return FINDE and len(ds_ciclo) == 1 and len(activos) > 1 and any(p in v for v in finde_semana(w).values())
 
+UNO_FUERA = os.environ.get('UNO_FUERA', '1') == '1'
+UNO_CICLOS = os.environ.get('UNO_CICLOS', '1')     # '1': solo en el ciclo 1 (lunes a miércoles)
+def sin_uno(pres, dias):
+    """quien va 1 solo día al ciclo (ciclo 1 o 2) no lleva tarea, salve que haga falta: si sin él baja el número de
+    tareas del ciclo (p. ej. jueves 4 con él y viernes 3), se queda y lleva la que sobre"""
+    if not UNO_FUERA or len(pres) < 2 or (UNO_CICLOS == '1' and 0 not in dias): return pres
+    act = set().union(*pres.values())
+    unos = [p for p, ds in pres.items() if len(ds) == 1 and len(act) > 1]
+    resto = {p: ds for p, ds in pres.items() if p not in unos}
+    if not unos or not resto: return pres
+    n = max(sum(1 for p in pres if d in pres[p]) for d in act)
+    n_sin = max(sum(1 for p in resto if d in resto[p]) for d in act)
+    return resto if n_sin >= n else pres
+
 FDS_W = float(os.environ.get('FDS_W', '100000'))   # repetir la tarea del finde al arrancar la semana siguiente
 def fds_exento(w, g):
     """paso del finde de la semana w al primer ciclo de w+1: se permite repetir en verano o cubriendo vacaciones"""
@@ -235,6 +249,7 @@ def plan_pc(seed=0):
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
                 act0 = set().union(*pres.values()) if pres else set()
                 pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                pres = sin_uno(pres, dias)
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
             if any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info):
@@ -345,6 +360,7 @@ def plan_pc_global(seed=0):
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
                 act0 = set().union(*pres.values()) if pres else set()
                 pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                pres = sin_uno(pres, dias)
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
             if not any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info): continue
@@ -432,6 +448,7 @@ def resolver(seed):
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
                 act0 = set().union(*pres.values()) if pres else set()
                 pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                pres = sin_uno(pres, dias)
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
             # Product care de la semana
@@ -685,12 +702,13 @@ if PASO in ('1', '2', '3', '4', '5'):
                 pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
                 act0 = set().union(*pres.values()) if pres else set()
                 pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                pres = sin_uno(pres, dias)
                 if not pres: continue
                 n = max(sum(1 for p in pres if d in pres[p]) for d in dias)
                 lst = tareas_para(n, len(pres)); activos = set().union(*pres.values())
                 pc = PLAN_PC.get((w, grupo))
                 if pc in pres and solo_dos(pres, pc): pc = None      # algún día quedan 2: varios y carga todo el ciclo, sin PC
-                uno = {p: (ci == 0 or FINDE) and len(pres[p]) == 1 and len(activos) > 1 for p in pres}
+                uno = {p: (ci == 0 or FINDE or (UNO_FUERA and UNO_CICLOS == '12')) and len(pres[p]) == 1 and len(activos) > 1 for p in pres}
                 elig = len(pres) if UNO_SUAVE else sum(1 for p in pres if not uno[p]); imp = [t for t in lst if t in IMPORTANTES]
                 if pc in pres and 'PRODUCT CARE' in imp and (ORDEN_PC or 'ENCAJADO' in imp):   # el PC no se parte
                     imp.remove('PRODUCT CARE'); imp.insert(0 if ORDEN_PC else imp.index('ENCAJADO'), 'PRODUCT CARE')
