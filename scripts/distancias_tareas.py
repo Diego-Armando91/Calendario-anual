@@ -5,9 +5,12 @@ Los ciclos se cuentan solo en las semanas que la persona trabaja y donde aparece
 «Ciclos sin la tarea» = ciclos trabajados entre una vez y la siguiente. Con 5 o menos la regla de las 3 semanas se
 cumple siempre; con 6 se escapa 1 ciclo, con 7 se escapan 2, y con 8 o más es un problema de verdad.
 Fines de semana (mañana y tarde): si va solo cuenta como varios; si van dos, varios y carga.
-  python distancias_tareas.py ROTACION.xlsx salida.xlsx"""
+  python distancias_tareas.py ROTACION.xlsx salida.xlsx [presencia|finde|nada]
+presencia (por defecto): el finde vale según cuántos lo trabajan; finde: vale la tarea escrita en la columna K;
+nada: los findes no compensan."""
 import sys, collections
 SRC, OUT = sys.argv[1:3]
+MODO_F = sys.argv[3] if len(sys.argv) > 3 else 'presencia'     # (antes de base_calendario, que pisa sys.argv)
 from comparar_excels_tareas import base_calendario, leer_tareas, MESES
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -15,7 +18,8 @@ from openpyxl.utils import get_column_letter
 
 g = base_calendario('../data/Calendario_2027_tareas_A_finde.xlsx')
 SEM, nice, CIC = g['SEM'], g['nice'], g['CICLOS']
-a = leer_tareas(SRC, g, False)
+a = leer_tareas(SRC, g, MODO_F == 'finde')
+finde_t = {(q, w): ts[2] for (w, G, q), ts in a.items() if len(ts) > 2 and ts[2]}
 VCE = ['VARIOS', 'CARGA', 'ENCAJADO']
 ORDEN = ['JUANMA', 'CHEMA', 'ESTHER', 'BEA', 'DIEGO ARMANDO', 'DAVID P', 'DENIA', 'LORENA',
          'MICHEL', 'ALFREDO', 'IRENE', 'SOFIA', 'ARMANDO', 'RUBEN S', 'JUANMA V']
@@ -56,8 +60,9 @@ def findes_entre(q, t, w0, w1):
     res = []
     for w in range(w0, w1):
         n = finde.get((q, w))
-        if not n: continue
-        if t == 'VARIOS' or (t == 'CARGA' and n >= 2):
+        if not n or MODO_F == 'nada': continue
+        if MODO_F == 'finde' and finde_t.get((q, w)) != t: continue
+        if MODO_F == 'finde' or t == 'VARIOS' or (t == 'CARGA' and n >= 2):
             s = lunes(w)
             res.append(f"{fch(s.replace(day=s.day) + __import__('datetime').timedelta(days=5))} ({'solo' if n == 1 else 'con ' + str(n - 1)})")
     return res
