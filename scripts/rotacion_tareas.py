@@ -217,6 +217,9 @@ def candidatos_pc(gente):
     """Quién puede llevar el Product care: quien hace la semana completa; si no hay, alguien de 4 días con al menos 2 en cada ciclo.
     Si no hay nadie así, no se fuerza PC."""
     comp, cuatro = niveles_pc(gente)
+    minimo = int(os.environ.get('PC_ELEG', '4'))      # 0: regla normal; 3/4: cualquiera con al menos esos días (rompe la regla)
+    if minimo:
+        cuatro = cuatro + [p for p, ds in gente.items() if p not in comp and p not in cuatro and len(ds) >= minimo]
     return comp + cuatro
 
 SOLO_DOS = os.environ.get('SOLO_DOS', '1') == '1'
@@ -357,8 +360,15 @@ def plan_pc(seed=0):
                 plan[(w, grupo)] = q; hecho = True; break
     return plan
 
-PC_RANGO = float(os.environ.get('PC_RANGO', '2'))   # margen del plan (el resultado real puede moverse algún día)
-PEN_SIN_PC = float(os.environ.get('PEN_SIN_PC', '2000'))
+PC_RANGO = float(os.environ.get('PC_RANGO', '2'))
+W_ESP = float(os.environ.get('W_ESP', '1000'))        # separación entre semanas de PC de una persona
+W_ESP_MIN = float(os.environ.get('W_ESP_MIN', '3000'))   # MILP: dos PC con solo 1 semana en medio
+W_IGUAL = float(os.environ.get('W_IGUAL', '400'))
+W_5DIAS = float(os.environ.get('W_5DIAS', '200'))       # MILP: el PC lo lleva quien hace la semana completa
+W_ESP_VAC = float(os.environ.get('W_ESP_VAC', '250'))   # MILP: pasarse del máximo en una ventana con vacaciones
+ESP_MIN = int(os.environ.get('ESP_MIN', '2'))        # semanas: 2 = al menos 2 ciclos (una semana) entre dos PC
+ESP_MAX = int(os.environ.get('ESP_MAX', '6'))        # semanas: 6 = como mucho 5 semanas (10 ciclos) entre dos PC (vacaciones incluidas)
+PEN_SIN_PC = float(os.environ.get('PEN_SIN_PC', '20000'))
 def plan_pc_global(seed=0):
     """Reparte el Product care del año entre las 15 personas a la vez, da igual el turno: todos casi los mismos días
     (como mucho 5 de diferencia entre el que más y el que menos). Lo lleva quien hace la semana completa; si no hay,
@@ -405,23 +415,35 @@ def plan_pc_global(seed=0):
     def poner(k, q, signo):
         if q is None: return
         tot[q] += signo * nec[k][q]; semanas[q][k[0]] += signo
+    # separación entre semanas de PC de cada persona (cuentan las vacaciones): ni menos de ESP_MIN semanas ni más de ESP_MAX
+    def esp(p):
+        if p is None or W_ESP <= 0: return 0.0
+        ws = sorted(w for w, c in semanas[p].items() if c > 0); c = 0.0
+        for a_, b_ in zip(ws, ws[1:]):
+            d = b_ - a_
+            if d > ESP_MAX: c += W_ESP * (d - ESP_MAX) * (1 + (d - ESP_MAX))
+            if d < ESP_MIN: c += W_ESP * 3 * (ESP_MIN - d)
+        return c
     ftot_prev = [f_tot()]
     keys = list(asig); N = int(os.environ.get('PC_ITER', '400000'))
+    T0 = float(os.environ.get('PC_T0', '8'))
     for it in range(N):
-        T = 8.0 * (1 - it / N) + 0.01
+        T = T0 * (1 - it / N) + 0.01
         if rnd.random() < 0.5:      # cambiar quién lo lleva una semana
             k = rnd.choice(keys); old = asig[k]; new = rnd.choice(list(nec[k]) + [None])
             if new == old: continue
+            e0 = esp(old) + esp(new)
             poner(k, old, -1)
             if new is not None and not libre(new, k[0]): poner(k, old, +1); continue
             poner(k, new, +1); asig[k] = new
             nuevo_total = f_tot()
-            delta = nuevo_total - ftot_prev[0] + pen_k(k, new) - pen_k(k, old)
+            delta = nuevo_total - ftot_prev[0] + pen_k(k, new) - pen_k(k, old) + esp(old) + esp(new) - e0
             if delta <= 0 or rnd.random() < math.exp(-delta / T): ftot_prev[0] = nuevo_total
             else: poner(k, new, -1); poner(k, old, +1); asig[k] = old
         else:                        # intercambiar los titulares de dos semanas del mismo turno
             k1, k2 = rnd.sample(keys, 2); a1, a2 = asig[k1], asig[k2]
             if a1 == a2 or a1 not in nec[k2] or a2 not in nec[k1]: continue
+            e0 = esp(a1) + esp(a2)
             poner(k1, a1, -1); poner(k2, a2, -1)
             if (a2 is not None and not libre(a2, k1[0])) or (a1 is not None and not libre(a1, k2[0])):
                 poner(k1, a1, +1); poner(k2, a2, +1); continue
@@ -431,15 +453,105 @@ def plan_pc_global(seed=0):
                 poner(k1, a2, -1); poner(k2, a1, -1); poner(k1, a1, +1); poner(k2, a2, +1); continue
             asig[k1], asig[k2] = a2, a1
             nuevo_total = f_tot()
-            delta = nuevo_total - ftot_prev[0] + pen_k(k1, a2) + pen_k(k2, a1) - pen_k(k1, a1) - pen_k(k2, a2)
+            delta = nuevo_total - ftot_prev[0] + pen_k(k1, a2) + pen_k(k2, a1) - pen_k(k1, a1) - pen_k(k2, a2) + esp(a1) + esp(a2) - e0
             if delta <= 0 or rnd.random() < math.exp(-delta / T): ftot_prev[0] = nuevo_total
             else:
                 poner(k1, a2, -1); poner(k2, a1, -1); poner(k1, a1, +1); poner(k2, a2, +1); asig[k1], asig[k2] = a1, a2
-    print('plan PC: días por persona', min(tot.values()), '-', max(tot.values()), '| semanas sin PC', sum(1 for v in asig.values() if v is None))
+    print('plan PC: días por persona', min(tot.values()), '-', max(tot.values()), '| semanas sin PC', sum(1 for v in asig.values() if v is None),
+          '| separación fuera de rango', sum(1 for p in gente_tot if esp(p) > 0))
     return dict(asig)
 
+def plan_pc_milp():
+    """Plan del product care con un modelo exacto (MILP): una persona por turno y semana; entre dos semanas de PC de la
+    misma persona, al menos ESP_MIN semanas y como mucho ESP_MAX (las vacaciones cuentan); días repartidos por igual."""
+    import numpy as np
+    from scipy.optimize import milp, LinearConstraint, Bounds
+    from scipy.sparse import lil_matrix
+    nec = {}; comp = {}
+    for w in range(len(SEM)):
+        for grupo, gente in grupos_semana(w).items():
+            info = []
+            for dias in CICLOS:
+                pres = {p: ds & set(dias) for p, ds in gente.items() if ds & set(dias)}
+                act0 = set().union(*pres.values()) if pres else set()
+                pres = {p: ds for p, ds in pres.items() if not descolgado(w, p, ds, act0)}
+                pres = sin_uno(pres, dias)
+                n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
+                info.append((pres, n))
+            if not any('PRODUCT CARE' in tareas_g(grupo, n, len(pres)) for pres, n in info): continue
+            cand = candidatos_pc(gente)
+            if not cand: continue
+            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_g(grupo, n, len(pres)) and not solo_dos(pres, p)]))
+                               for p in cand}
+            comp[(w, grupo)] = set(niveles_pc(gente)[0])
+    gente = sorted({p for w in range(len(SEM)) for p in trabajo[w]})
+    var = [(k, p) for k in nec for p in nec[k] if nec[k][p] > 0]
+    nx = len(var); iv = {v: i for i, v in enumerate(var)}
+    nk = len(nec); keys = list(nec); ik = {k: i for i, k in enumerate(keys)}
+    W = len(SEM); LMAX = ESP_MAX
+    win_max = [(p, w) for p in gente for w in range(0, W - LMAX + 1)]     # cada LMAX semanas, al menos una de PC
+    por_p0 = collections.defaultdict(lambda: collections.defaultdict(list))
+    for (k, p), i in iv.items(): por_p0[p][k[0]].append(i)
+    # variables: x (nx), sin_pc (nk), holgura de ventana (len(win_max)), L, U
+    win_min = [(p, w) for p in gente for w in range(W) if sum(len(por_p0[p][ww]) for ww in range(w, min(W, w + ESP_MIN))) > 1]
+    nh = len(win_max); nm = len(win_min); N_ = nx + nk + nh + nm + 2; iL, iU = N_ - 2, N_ - 1
+    c = np.zeros(N_)
+    for (k, p), i in iv.items(): c[i] = W_5DIAS if (comp[k] and p not in comp[k]) else 0.0
+    c[nx:nx + nk] = PEN_SIN_PC; c[nx + nk + nh:nx + nk + nh + nm] = W_ESP_MIN
+    for j, (p, w) in enumerate(win_max):       # en vacaciones se es más flexible
+        vac = any(p not in trabajo[ww] or not any(d in trabajo[ww][p] for d in range(5)) for ww in range(w, w + LMAX))
+        c[nx + nk + j] = W_ESP_VAC if vac else W_ESP
+    c[iU] = W_IGUAL; c[iL] = -W_IGUAL
+    filas = []; lo = []; hi = []
+    def fila(): r = {}; filas.append(r); return r
+    for k in keys:                                  # una persona (o ninguna, penalizado) por turno y semana
+        r = fila(); r[nx + ik[k]] = 1
+        for p in nec[k]:
+            if (k, p) in iv: r[iv[(k, p)]] = 1
+        lo.append(1); hi.append(1)
+    por_p = collections.defaultdict(lambda: collections.defaultdict(list))
+    for (k, p), i in iv.items(): por_p[p][k[0]].append(i)
+    for j, (p, w) in enumerate(win_min):            # al menos ESP_MIN semanas entre dos PC (dos seguidas, nunca)
+        idx = [i for ww in range(w, min(W, w + ESP_MIN)) for i in por_p[p][ww]]
+        r = fila(); [r.__setitem__(i, 1) for i in idx]; r[nx + nk + nh + j] = -1; lo.append(0); hi.append(1)
+        idx2 = [i for ww in range(w, min(W, w + 2)) for i in por_p[p][ww]]
+        if len(idx2) > 1:
+            r = fila(); [r.__setitem__(i, 1) for i in idx2]; lo.append(0); hi.append(1)
+    for j, (p, w) in enumerate(win_max):            # como mucho ESP_MAX semanas entre dos PC (holgura penalizada)
+        r = fila()
+        for ww in range(w, w + LMAX):
+            for i in por_p[p][ww]: r[i] = 1
+        r[nx + nk + j] = 1; lo.append(1); hi.append(np.inf)
+    for p in gente:                                 # reparto de días: L <= días <= U
+        r = fila(); r[iL] = -1
+        for ww, ids in por_p[p].items():
+            for i in ids: r[i] = nec[var[i][0]][p]
+        lo.append(0); hi.append(np.inf)
+        r = fila(); r[iU] = -1
+        for ww, ids in por_p[p].items():
+            for i in ids: r[i] = nec[var[i][0]][p]
+        lo.append(-np.inf); hi.append(0)
+    A = lil_matrix((len(filas), N_))
+    for f, r in enumerate(filas):
+        for i, v in r.items(): A[f, i] = v
+    integ = np.zeros(N_); integ[:nx + nk] = 1
+    ub = np.full(N_, 1.0); ub[nx + nk:nx + nk + nh] = np.inf; ub[iL] = ub[iU] = np.inf
+    res = milp(c, constraints=LinearConstraint(A.tocsr(), lo, hi), integrality=integ, bounds=Bounds(np.zeros(N_), ub),
+               options={'time_limit': float(os.environ.get('PC_TIEMPO', '240')), 'mip_rel_gap': 0.01})
+    x = res.x
+    asig = {k: None for k in keys}
+    for (k, p), i in iv.items():
+        if x[i] > 0.5: asig[k] = p
+    tot = collections.Counter({p: 0 for p in gente})
+    for k, p in asig.items():
+        if p: tot[p] += nec[k][p]
+    hol = sum(1 for j in range(nh) if x[nx + nk + j] > 0.5); holm = sum(1 for j in range(nm) if x[nx + nk + nh + j] > 0.5)
+    print('plan PC (MILP):', res.message[:40], '| días por persona', min(tot.values()), '-', max(tot.values()),
+          '| semanas sin PC', sum(1 for v in asig.values() if v is None), '| ventanas sin PC', hol, '| PC con 1 semana en medio', holm)
+    return asig
+
 PC_GLOBAL = os.environ.get('PC_GLOBAL', '1') == '1'
-PLAN_PC = plan_pc_global(int(os.environ.get('PLAN_SEED', '0'))) if PC_GLOBAL else plan_pc(int(os.environ.get('PLAN_SEED', '0')))
+PLAN_PC = plan_pc_milp() if os.environ.get('PC_MILP', '1') == '1' else plan_pc_global(int(os.environ.get('PLAN_SEED', '0'))) if PC_GLOBAL else plan_pc(int(os.environ.get('PLAN_SEED', '0')))
 
 def resolver(seed):
     rnd = random.Random(seed)
@@ -796,6 +908,8 @@ if PASO in ('1', '2', '3', '4', '5'):
     # 2) ruedas limpias de los fijos (programación dinámica sobre sus ciclos, también el finde en mañana y tarde)
     RUEDAS = [('MAÑANA', ['JUANMA', 'CHEMA']), ('NOCHE', ['ARMANDO', 'RUBEN S', 'JUANMA V']),
               ('TARDE', ['MICHEL', 'ALFREDO', 'IRENE', 'SOFIA'])][:min(int(PASO_N), 3)]
+    SOLO_PC = os.environ.get('SOLO_PC', '0') == '1'      # solo el product care (paso a paso)
+    if SOLO_PC: RUEDAS = []
     def coste_t(t, ult):
         if t is None or t == 'PRODUCT CARE': return 0
         c = 0
@@ -1116,6 +1230,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO) | set(LUNES), prohibidas=prohibidas if CRUCE else None, W3=float(os.environ.get('W3', '200')),
                      iters=int(os.environ.get('ITER3', '3000000')), seed=int(os.environ.get('SEED3', '1')))
     asig = nuevo
+    if SOLO_PC: asig = {k: [t if t == 'PRODUCT CARE' else None for t in v] for k, v in nuevo.items() if 'PRODUCT CARE' in v}
     # cuentas
     cnt_g = collections.defaultdict(collections.Counter); jpc = {}; pc_horas = collections.Counter()
     for (w, g_, p), ts in asig.items():

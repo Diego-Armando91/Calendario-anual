@@ -1,4 +1,5 @@
-"""Mapa de ciclos del product care: en qué semana y ciclo lo lleva cada persona y cuántos ciclos pasan entre uno y otro.
+"""Mapa de ciclos del product care: en qué semana y ciclo lo lleva cada persona y cuántos ciclos pasan entre uno y otro
+(contando todos los ciclos del calendario: las semanas de vacaciones cuentan).
   python mapa_pc.py ROTACION.xlsx salida.xlsx"""
 import sys, collections, datetime as dt
 SRC, OUT = sys.argv[1:3]
@@ -47,7 +48,7 @@ for c in ws[1]: c.font = H; c.fill = HF; c.alignment = C
 dist_rows = []
 for q in ORDEN:
     # ciclos trabajados en orden, para medir la distancia
-    cs = [(w, ci) for w in range(len(SEM)) for ci in (0, 1) if dias[(q, w)] & set(CIC[ci])]
+    cs = [(w, ci) for w in range(len(SEM)) for ci in (0, 1)]      # todos los ciclos: las vacaciones cuentan
     idx = [i for i, (w, ci) in enumerate(cs) if (q, w) in pc and ci in pc[(q, w)][1]]
     # distancia entre semanas de PC: ciclos trabajados entre el último ciclo de un PC y el primero del siguiente
     bloques = []
@@ -75,7 +76,8 @@ for q in ORDEN:
         G = pc[(q, w0)][0]
         dist_rows.append([nice(q), f'S{SEM[w0][1].isocalendar()[1]} ({fch(SEM[w0][1])}) ciclo {c0 + 1}',
                           f'S{SEM[w1][1].isocalendar()[1]} ciclo {c1 + 1}', G.capitalize(), b[1] - b[0] + 1,
-                          (b[0] - prev - 1) if prev is not None else ''])
+                          (b[0] - prev - 1) if prev is not None else '',
+                          sum(1 for (ww, cc) in cs[prev + 1:b[0]] if not (dias[(q, ww)] & set(CIC[cc]))) if prev is not None else ''])
         prev = b[1]
 ws.column_dimensions['A'].width = 16
 for c in range(2, 6): ws.column_dimensions[get_column_letter(c)].width = 9
@@ -90,12 +92,12 @@ for i, (txt, col) in enumerate([('M = mañana', COLOR['MAÑANA']), ('T = tarde',
 
 # 2) lista con distancias
 w2 = wb.create_sheet('Distancias PC')
-w2.append(['Persona', 'Empieza', 'Acaba', 'Turno', 'Ciclos seguidos con PC', 'Ciclos trabajados desde el PC anterior'])
+w2.append(['Persona', 'Empieza', 'Acaba', 'Turno', 'Ciclos seguidos con PC', 'Ciclos desde el PC anterior (vacaciones incluidas)', 'De ellos sin trabajar (vacaciones/libres)'])
 for c in w2[1]: c.font = H; c.fill = HF; c.alignment = C
 for f in dist_rows: w2.append(f)
 for row in w2.iter_rows(min_row=2):
     for c in row: c.border = B; c.alignment = C
-for i, wd in enumerate([16, 24, 16, 10, 12, 16]): w2.column_dimensions[get_column_letter(i + 1)].width = wd
+for i, wd in enumerate([16, 24, 16, 10, 12, 16, 16]): w2.column_dimensions[get_column_letter(i + 1)].width = wd
 w2.freeze_panes = 'A2'; w2.auto_filter.ref = w2.dimensions
 
 # 3) semanas por turno: quién lleva el PC
