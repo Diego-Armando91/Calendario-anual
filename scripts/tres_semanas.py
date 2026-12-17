@@ -13,7 +13,7 @@ VCE = ('VARIOS', 'CARGA', 'ENCAJADO')
 PC = 'PRODUCT CARE'
 
 
-def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, W3=150, iters=300000, seed=0, log=print):
+def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=(), W3=150, iters=300000, seed=0, log=print):
     rng = random.Random(seed)
     KQ = collections.defaultdict(set)
     for k in nuevo: KQ[k[2]].add(k)
@@ -66,7 +66,7 @@ def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, W3=150, ite
         T = T0 * (1 - it / iters) + 1
         w, G, ci = k = rng.choice(ciclos)
         pres, lst = info_c[k][0], info_c[k][1]
-        gente = [q for q in pres if t_de(w, G, q, ci) != PC]
+        gente = [q for q in pres if t_de(w, G, q, ci) != PC and (w, G, q, ci) not in fijas]
         if len(gente) < 1: continue
         r = rng.random()
         if r < 0.55 and len(gente) >= 2:

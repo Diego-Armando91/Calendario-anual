@@ -688,6 +688,7 @@ print('desigualdad tras mejorar', round(puntuacion(cnt_g), 1))
 
 # ---------- PASO 1 (prueba por partes): solo product care para todos + rotación limpia de Juanma (central) y Chema en la mañana
 PASO = os.environ.get('PASO', '')
+PARTIDO = {}      # (w, grupo, persona, ciclo) -> 'jueves' / 'viernes' cuando dos comparten la tarea del ciclo 2
 PASO_N = PASO
 UNO_SUAVE = os.environ.get('UNO_SUAVE', '0') == '1'; W_UNO = float(os.environ.get('W_UNO', '150'))   # 1 día al ciclo: importante solo si hace falta
 if PASO in ('1', '2', '3', '4', '5'):
@@ -1022,13 +1023,43 @@ if PASO in ('1', '2', '3', '4', '5'):
         print('PASO: huecos arreglados', arregl, 'quedan', len(quedan), 'rellenados repitiendo', len(rellenos))
         for x in rellenos: print('   relleno', x)
         for x in quedan: print('   queda', x)
+    # 4b) ciclo 2 partido: si una persona va solo el jueves y otra solo el viernes, comparten una tarea
+    #     (p. ej. «carga jueves» y «carga viernes»), como si fueran una persona que hace el ciclo entero
+    if os.environ.get('PARTIR', '1') == '1' and int(PASO_N) >= 5:
+        npart = 0
+        for (w, G, ci), (pres, lst, activos, uno) in sorted(info_c.items()):
+            if ci != 1: continue
+            sj = [q for q in pres if pres[q] == {3} and t_de(w, G, q, ci) != 'PRODUCT CARE']
+            sv = [q for q in pres if pres[q] == {4} and t_de(w, G, q, ci) != 'PRODUCT CARE']
+            usados = set()
+            for a_ in sj:
+                mejor = None
+                for b_ in sv:
+                    if b_ in usados: continue
+                    ta, tb = t_de(w, G, a_, ci), t_de(w, G, b_, ci)
+                    base = pen_cob(w, G, ci, set(), {})
+                    otros = {t_de(w, G, x, ci) for x in pres if x not in (a_, b_)}
+                    for X in TAREAS:
+                        if X == 'PRODUCT CARE' or X in otros: continue
+                        nuevo.setdefault((w, G, a_), [None] * NC)[ci] = None; nuevo.setdefault((w, G, b_), [None] * NC)[ci] = None
+                        ok = vale(a_, w, G, ci, X) and vale(b_, w, G, ci, X)
+                        nuevo[(w, G, a_)][ci] = X; nuevo[(w, G, b_)][ci] = X
+                        p_ = pen_cob(w, G, ci, set(), {}) - 5 * (TAREAS.index(X) > 3)
+                        nuevo[(w, G, a_)][ci] = ta; nuevo[(w, G, b_)][ci] = tb
+                        if ok and p_ < base - 1 and (mejor is None or p_ < mejor[0]): mejor = (p_, b_, X)
+                if mejor:
+                    _, b_, X = mejor
+                    nuevo[(w, G, a_)][ci] = X; nuevo[(w, G, b_)][ci] = X
+                    PARTIDO[(w, G, a_, ci)] = 'jueves'; PARTIDO[(w, G, b_, ci)] = 'viernes'
+                    usados.add(b_); npart += 1
+        print('PASO: ciclos 2 partidos (jueves/viernes)', npart)
     # 5) regla de las 3 semanas: en cada 3 semanas de trabajo seguidas, cada persona pasa por varios, carga y encajado
     #    (el product care no cuenta como encajado; con finde, la tarea del finde cuenta). Ver tres_semanas.py
     if os.environ.get('TRES', '1') == '1' and int(PASO_N) >= 5:
         import pickle
         from tres_semanas import mejorar_tres
         if os.environ.get('DUMP3'): pickle.dump((nuevo, info_c, PROCESADOS), open(os.environ['DUMP3'], 'wb'))
-        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, W3=float(os.environ.get('W3', '200')),
+        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO), W3=float(os.environ.get('W3', '200')),
                      iters=int(os.environ.get('ITER3', '3000000')), seed=int(os.environ.get('SEED3', '1')))
     asig = nuevo
     # cuentas
@@ -1059,7 +1090,7 @@ for r in range(1, cal.max_row + 1):
     if r in fila_sem: continue
     for c in (2, 3):
         v = cal.cell(r, c).value
-        if isinstance(v, str) and v.strip().upper() in TAREAS: cal.cell(r, c).value = None
+        if isinstance(v, str) and re.sub(r'\s*(JUEVES|VIERNES)$', '', v.strip().upper()) in TAREAS: cal.cell(r, c).value = None
 cur = None; escritas = 0; usadas = set()
 BOLD = Font(name='Calibri', size=9, bold=True)
 for r in range(1, cal.max_row + 1):
@@ -1084,7 +1115,8 @@ for r in range(1, cal.max_row + 1):
         if tiene_cm: continue
     t1, t2 = asig[key][:2]
     for col, t in ((2, t1), (3, t2)):
-        cell = cal.cell(r, col); cell.value = t.lower() if t else None
+        dia = PARTIDO.get((cur, grupo, p, col - 2))
+        cell = cal.cell(r, col); cell.value = (t.lower() + (' ' + dia if dia else '')) if t else None
         cell.font = BOLD; cell.alignment = Alignment(horizontal='center', vertical='center')
     usadas.add(key); escritas += 1
 print('filas con tarea', escritas, 'de', len(asig))
