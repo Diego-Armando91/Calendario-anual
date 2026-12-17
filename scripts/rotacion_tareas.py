@@ -1004,6 +1004,14 @@ if PASO in ('1', '2', '3', '4', '5'):
         print('PASO: huecos arreglados', arregl, 'quedan', len(quedan), 'rellenados repitiendo', len(rellenos))
         for x in rellenos: print('   relleno', x)
         for x in quedan: print('   queda', x)
+    # 5) regla de las 3 semanas: en cada 3 semanas de trabajo seguidas, cada persona pasa por varios, carga y encajado
+    #    (la semana de product care cuenta como encajado). Ver tres_semanas.py
+    if os.environ.get('TRES', '1') == '1' and int(PASO_N) >= 5:
+        import pickle
+        from tres_semanas import mejorar_tres
+        if os.environ.get('DUMP3'): pickle.dump((nuevo, info_c, PROCESADOS), open(os.environ['DUMP3'], 'wb'))
+        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, W3=float(os.environ.get('W3', '200')),
+                     iters=int(os.environ.get('ITER3', '3000000')), seed=int(os.environ.get('SEED3', '1')))
     asig = nuevo
     # cuentas
     cnt_g = collections.defaultdict(collections.Counter); jpc = {}; pc_horas = collections.Counter()

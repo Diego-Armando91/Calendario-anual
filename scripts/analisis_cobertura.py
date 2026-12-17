@@ -86,6 +86,7 @@ for q in ORDEN:
     for i in range(len(sem_trab) - 2):
         ws = sem_trab[i:i + 3]
         hechas = {tk(w, grupo_de(w, q), q, ci) for w in ws for ci in (0, 1)}
+        if 'PRODUCT CARE' in hechas: hechas.add('ENCAJADO')     # el product care absorbe el encajado
         falta = [t for t in IMPS if t not in hechas]
         ventanas[q] += 1
         if not falta: continue
@@ -118,7 +119,7 @@ def hoja(ws, cab, datos, anchos, color=None):
 
 
 ws = wb.active; ws.title = 'Resumen'
-ws.append(['Análisis de la rotación anual v2']); ws['A1'].font = Font(bold=True, size=14, color='1F3864')
+ws.append([f'Análisis de la rotación anual ({SRC.split("/")[-1]})']); ws['A1'].font = Font(bold=True, size=14, color='1F3864')
 ws.append([])
 ws.append(['Días en que falta varios o carga entre los presentes', len(filas)])
 ws.append(['   … que podrían arreglarse a mano (alguien presente podría cambiar)', sum(f[5] == 'sí' for f in filas)])
@@ -127,8 +128,8 @@ for G in ('Mañana', 'Tarde', 'Noche'):
     ws.append([f'   en {G.lower()}', sum(f[1] == G for f in filas)])
 ws.append([])
 ws.append(['Tramos de 3 semanas de trabajo seguidas sin pasar por las 4 importantes', len(tramos)])
-ws.append(['   … les falta varios, carga o encajado', sum(t[5] == 'sí' for t in tramos)])
-ws.append(['   … solo les falta el product care', sum(t[5] == 'solo PC' for t in tramos)])
+ws.append(['   … les falta varios, carga o encajado (regla de las 3 semanas; la semana de PC cuenta como encajado)', sum(t[5] == 'sí' for t in tramos)])
+ws.append(['   … solo les falta el product care (no cabe: cada uno lleva unas 8 semanas de PC al año)', sum(t[5] == 'solo PC' for t in tramos)])
 ws.append([])
 ws.append(['Persona', 'Tramos de 3 semanas', 'Sin varios, carga o encajado', 'Sin product care'])
 r0 = ws.max_row
