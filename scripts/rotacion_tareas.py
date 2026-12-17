@@ -187,7 +187,7 @@ def niveles_pc(gente):
     """(semana completa, 4 días): semana completa = trabaja todos los días que se abren esa semana (5, o 4 si hay cierre);
     4 días = al menos 4 y al menos 2 en cada ciclo (o el ciclo entero si ese ciclo tiene un solo día abierto)."""
     act = set().union(*gente.values()) if gente else set()
-    comp = [p for p, ds in gente.items() if len(ds) >= 4 and ds >= act]
+    comp = [p for p, ds in gente.items() if len(ds) >= min(4, len(act)) and len(ds) >= 2 and ds >= act]   # con festivo: todos los días abiertos
     cuatro = [p for p, ds in gente.items() if p not in comp and len(ds) >= 4 and
               all(len(ds & set(c)) >= min(2, len(act & set(c))) for c in CICLOS)]
     return comp, cuatro
@@ -318,6 +318,7 @@ def plan_pc(seed=0):
     return plan
 
 PC_RANGO = float(os.environ.get('PC_RANGO', '2'))   # margen del plan (el resultado real puede moverse algún día)
+PEN_SIN_PC = float(os.environ.get('PEN_SIN_PC', '2000'))
 def plan_pc_global(seed=0):
     """Reparte el Product care del año entre las 15 personas a la vez, da igual el turno: todos casi los mismos días
     (como mucho 5 de diferencia entre el que más y el que menos). Lo lleva quien hace la semana completa; si no hay,
@@ -347,7 +348,7 @@ def plan_pc_global(seed=0):
     def libre(p, w):
         return semanas[p][w] == 0 and semanas[p][w - 1] == 0 and semanas[p][w + 1] == 0
     def pen_k(k, q):
-        if q is None: return 400.0                               # semana con candidatos y sin PC
+        if q is None: return PEN_SIN_PC                         # semana con candidatos y sin PC
         return 15.0 if (q not in comp[k] and comp[k]) else 0.0    # mejor quien hace la semana completa
     def f_tot():
         v = list(tot.values()); m = sum(v) / len(v)
@@ -364,7 +365,7 @@ def plan_pc_global(seed=0):
         if q is None: return
         tot[q] += signo * nec[k][q]; semanas[q][k[0]] += signo
     ftot_prev = [f_tot()]
-    keys = list(asig); N = 400000
+    keys = list(asig); N = int(os.environ.get('PC_ITER', '400000'))
     for it in range(N):
         T = 8.0 * (1 - it / N) + 0.01
         if rnd.random() < 0.5:      # cambiar quién lo lleva una semana

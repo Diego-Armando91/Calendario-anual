@@ -77,7 +77,15 @@ def analizar(src, finde):
                          'la hizo en su ciclo anterior y ningún cambio con los compañeros lo evita')
                 huecos.append((w, ci, G, ', '.join(nice(x) for x in blancos), ', '.join(x.lower() for x in falta),
                                'sí' if se else 'no', razon))
-    return dict(r=r, pc=pc, reparto=reparto, sem_pc=sem_pc, partidas=partidas, huecos=huecos)
+    tot_st, sin_pc = 0, []
+    for w in range(len(SEM)):
+        for G, ge in g['grupos_semana'](w).items():
+            mx = max((sum(1 for q in ge if dd in (ge[q] & set(d))) for d in CICLOS for dd in d), default=0)
+            if mx < 2: continue
+            tot_st += 1
+            if not any('PRODUCT CARE' in (a.get((w, G, q)) or [None] * 3)[:2] for q in ge):
+                sin_pc.append((w, G, [nice(q) for q in g['candidatos_pc'](ge)]))
+    return dict(r=r, pc=pc, reparto=reparto, sem_pc=sem_pc, partidas=partidas, huecos=huecos, tot_st=tot_st, sin_pc=sin_pc)
 
 
 A = analizar(SRC_A, False); F = analizar(SRC_F, True)
@@ -128,7 +136,8 @@ filas = [
     ('Va 1 día al ciclo y lleva tarea importante', rA['uno'], rF['uno']),
     ('Tarea a alguien que no se ve en el calendario', len(rA['sin_ver']), len(rF['sin_ver'])),
     ('Product care dos semanas seguidas', len(rA['pc_seg']), len(rF['pc_seg'])),
-    ('Semanas-persona con product care', A['sem_pc'], F['sem_pc']),
+    ('Semanas-turno con product care (1 persona por turno y semana)', f"{A['tot_st'] - len(A['sin_pc'])} de {A['tot_st']}",
+     f"{F['tot_st'] - len(F['sin_pc'])} de {F['tot_st']}"),
     ('Semanas con el product care partido', len(A['partidas']), len(F['partidas'])),
     ('Product care: días de quien menos / quien más', f"{min(A['pc'].values())} / {max(A['pc'].values())}",
      f"{min(F['pc'].values())} / {max(F['pc'].values())}"),
@@ -140,14 +149,21 @@ filas = [
 ]
 s.append(tbl([['', 'Anual', 'Con finde']] + [[P(a, TC), str(b), str(c)] for a, b, c in filas], [10 * cm, 3.2 * cm, 3.2 * cm]))
 
+def sinpc_txt(X):
+    return '; '.join(f"semana del {SEM[w][1].day} {MESES[SEM[w][1].month - 1]} en {G.lower()} (solo podía {', '.join(c)}, que lo hace la semana de al lado)"
+                     for w, G, c in X['sin_pc'])
+s.append(P(f"<b>Cobertura:</b> cada semana hay una sola persona con product care en cada turno. Lo tienen todas las semanas salvo "
+           f"{len(A['sin_pc'])}: {sinpc_txt(A)}. Cubrirlas obligaría a hacer dos semanas seguidas. En las semanas con festivo o cierre "
+           "lo lleva quien trabaja todos los días que se abren.", BD))
 s.append(P('<b>Antes y ahora</b> (fórmula anterior: con 3 se hacía encajado y el product care quedaba absorbido):', BD))
 s.append(tbl([['', 'Anual antes', 'Anual ahora', 'Con finde antes', 'Con finde ahora'],
               ['Semanas con el product care partido', '44', str(len(A['partidas'])), '60', str(len(F['partidas']))],
               ['Días de product care por persona', '31–34', f"{min(A['pc'].values())}–{max(A['pc'].values())}",
                '29–32', f"{min(F['pc'].values())}–{max(F['pc'].values())}"],
+              ['Semanas-turno sin product care', '7', str(len(A['sin_pc'])), '7', str(len(F['sin_pc']))],
               ['Ciclos con una tarea sin hacer', '7', str(len(A['huecos'])), '28', str(len(F['huecos']))],
               ['Repeticiones', '0', str(len(rA['reps'])), '0', str(len(rF['reps']))]],
-             [6.2 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm], hl=[(2, 1, VERDE), (4, 1, VERDE), (2, 3, ROJO)] + ([(4, 3, ROJO)] if len(F['huecos']) > 28 else [])))
+             [6.2 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm], hl=[(2, 1, VERDE), (4, 1, VERDE), (2, 3, VERDE), (4, 3, VERDE), (2, 4, ROJO)] + ([(4, 4, ROJO)] if len(F['huecos']) > 28 else [])))
 s.append(P('Verde: mejora; rojo: empeora. Hay más semanas con product care, así que cada persona hace unos 12 días más al año y baja el encajado.', SM))
 
 s.append(P('3. Reparto del año por persona (todos sus turnos juntos)', H2))
@@ -201,7 +217,7 @@ s += lista_huecos(F, f"<b>Con finde ({len(F['huecos'])})</b>")
 
 s.append(P('6. Conclusión', H2))
 nsa = sum(h[5] == 'sí' for h in A['huecos']); nsf = sum(h[5] == 'sí' for h in F['huecos'])
-s.append(P(f"<b>Mejora:</b> el product care deja de partirse (de 44 a {len(A['partidas'])} semanas en la anual y de 60 a {len(F['partidas'])} con finde), "
+s.append(P(f"<b>Mejora:</b> hay product care en {A['tot_st'] - len(A['sin_pc'])} de las {A['tot_st']} semanas-turno (antes faltaban 7); el product care deja de partirse (de 44 a {len(A['partidas'])} semanas en la anual y de 60 a {len(F['partidas'])} con finde), "
            f"sigue igualado entre las 15 personas ({max(A['pc'].values()) - min(A['pc'].values())} y {max(F['pc'].values()) - min(F['pc'].values())} "
            "días de diferencia) y nadie repite tarea en todo el año."))
 s.append(P(f"<b>Empeora:</b> cada persona hace más product care (unos 12 días más al año) y menos encajado; en la anual hay "
