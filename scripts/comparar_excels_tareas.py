@@ -50,7 +50,7 @@ def leer_tareas(src, g, con_finde):
         grupo = g['GRUPO'].get(m.group(3))
         if not grupo: continue
         vals = [cal.cell(r, 2).value, cal.cell(r, 3).value, cal.cell(r, 11).value if con_finde else None]
-        vals = [re.sub(r'\s*(JUEVES|VIERNES|[12])$', '', x.strip().upper()) if isinstance(x, str) else None for x in vals]   # «carga jueves» = carga
+        vals = [re.sub(r'\s*(JUEVES|VIERNES)$|(?<=[A-Z])[12]$', '', x.strip().upper()) if isinstance(x, str) else None for x in vals]   # «carga jueves» = carga
         vals = [x if x in g['TAREAS'] else None for x in vals]
         if not any(vals): continue
         k = (cur, grupo, p)
