@@ -4,8 +4,9 @@
 Reglas (pactadas con Diego):
 - Cada turno reparte sus tareas por separado: mañana (M, con Juanma central incluido), tarde (T) y noche (N).
 - Ciclo 1 = lunes a miércoles (columna B), ciclo 2 = jueves y viernes (columna C). Quien solo va el fin de semana no lleva tarea.
-- Tareas según cuántos coinciden (el día de más gente del ciclo): 2 -> Varios, Carga; 3 -> + Encajado; 4 -> + Product care;
-  5 -> + Encajado 2; 6 -> + RFID. Lo que se absorbe (Encajado con 2, Product care con 3) no se pinta.
+- Tareas según cuántos coinciden (el día de más gente del ciclo), fórmula de Diego (ORDEN_PC=1): 2 -> Varios, Carga;
+  3 -> + Product care; 4 -> + Encajado; 5 -> + Encajado 2; 6 (Juanma 3 h con la tarde) -> + RFID. Quien lleva el PC lo
+  mantiene toda la semana (no se parte). Con ORDEN_PC=0, la fórmula antigua: 3 -> + Encajado; 4 -> + Product care.
 - Todos los que van algún día del ciclo llevan tarea; las importantes (Varios, Carga, Encajado, Product care) se dan antes a
   quien va el ciclo completo; a quien va solo parte del ciclo, mejor Encajado 2 o RFID.
 - Product care: una persona que trabaje los 5 días (lunes a viernes) en ese turno y lo mantiene toda la semana. En la mañana lo
@@ -52,7 +53,9 @@ def objetivo_pc(p):
 def prio(p):
     if MODO != 'fijos': return 1
     return PRIO_FIJOS.get(p, 0.3 if p in ROTAN else 1)
-TAREAS = ['VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE', 'ENCAJADO 2', 'RFID']
+ORDEN_PC = os.environ.get('ORDEN_PC', '1') == '1'     # fórmula de Diego: el PC va antes que el encajado (con 3: varios, carga, PC)
+TAREAS = (['VARIOS', 'CARGA', 'PRODUCT CARE', 'ENCAJADO', 'ENCAJADO 2', 'RFID'] if ORDEN_PC
+          else ['VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE', 'ENCAJADO 2', 'RFID'])
 IMPORTANTES = {'VARIOS', 'CARGA', 'ENCAJADO', 'PRODUCT CARE'}
 GRUPO = {'M': 'MAÑANA', 'CM': 'MAÑANA', 'T': 'TARDE', 'N': 'NOCHE'}
 CICLOS = [(0, 1, 2), (3, 4)]
@@ -390,6 +393,7 @@ def plan_pc_global(seed=0):
             if delta <= 0 or rnd.random() < math.exp(-delta / T): ftot_prev[0] = nuevo_total
             else:
                 poner(k1, a2, -1); poner(k2, a1, -1); poner(k1, a1, +1); poner(k2, a2, +1); asig[k1], asig[k2] = a1, a2
+    print('plan PC: días por persona', min(tot.values()), '-', max(tot.values()), '| semanas sin PC', sum(1 for v in asig.values() if v is None))
     return dict(asig)
 
 PC_GLOBAL = os.environ.get('PC_GLOBAL', '1') == '1'
@@ -433,12 +437,12 @@ def resolver(seed):
                 uno = {p: (ci == 0 or FINDE) and len(pres[p]) == 1 and len(activos) > 1 for p in gentes}   # viene 1 día al ciclo (1; con finde, cualquiera): nada importante
                 elig = sum(1 for p in gentes if not uno[p])
                 imp = [t for t in lst if t in IMPORTANTES]
-                if pc in pres and 'PRODUCT CARE' in imp and 'ENCAJADO' in imp:   # el PC cruza toda la semana: antes se quita el encajado
-                    imp.remove('PRODUCT CARE'); imp.insert(imp.index('ENCAJADO'), 'PRODUCT CARE')
+                if pc in pres and 'PRODUCT CARE' in imp and (ORDEN_PC or 'ENCAJADO' in imp):   # el PC cruza toda la semana: no se parte
+                    imp.remove('PRODUCT CARE'); imp.insert(0 if ORDEN_PC else imp.index('ENCAJADO'), 'PRODUCT CARE')
                 while len(imp) > elig:                    # no hay bastantes para las importantes: la menos prioritaria se absorbe
                     t = imp.pop(); i = lst.index(t); lst[i] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
                 if 'PRODUCT CARE' in lst and pc not in pres:     # nadie válido para el PC: no se fuerza
-                    lst[lst.index('PRODUCT CARE')] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
+                    lst[lst.index('PRODUCT CARE')] = 'ENCAJADO' if 'ENCAJADO' not in lst else ('ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID')
                 fijo = {}
                 if pc in pres:
                     if 'PRODUCT CARE' in lst: fijo[pc] = 'PRODUCT CARE'
@@ -673,11 +677,11 @@ if PASO in ('1', '2', '3', '4', '5'):
                 pc = PLAN_PC.get((w, grupo))
                 uno = {p: (ci == 0 or FINDE) and len(pres[p]) == 1 and len(activos) > 1 for p in pres}
                 elig = sum(1 for p in pres if not uno[p]); imp = [t for t in lst if t in IMPORTANTES]
-                if pc in pres and 'PRODUCT CARE' in imp and 'ENCAJADO' in imp:
-                    imp.remove('PRODUCT CARE'); imp.insert(imp.index('ENCAJADO'), 'PRODUCT CARE')
+                if pc in pres and 'PRODUCT CARE' in imp and (ORDEN_PC or 'ENCAJADO' in imp):   # el PC no se parte
+                    imp.remove('PRODUCT CARE'); imp.insert(0 if ORDEN_PC else imp.index('ENCAJADO'), 'PRODUCT CARE')
                 while len(imp) > elig:
                     t = imp.pop(); i = lst.index(t); lst[i] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
-                if 'PRODUCT CARE' in lst and pc not in pres: lst[lst.index('PRODUCT CARE')] = 'ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'
+                if 'PRODUCT CARE' in lst and pc not in pres: lst[lst.index('PRODUCT CARE')] = 'ENCAJADO' if 'ENCAJADO' not in lst else ('ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID')
                 if pc in pres:
                     t = 'PRODUCT CARE' if 'PRODUCT CARE' in lst else ('ENCAJADO' if 'ENCAJADO' in lst else None)
                     if t:
