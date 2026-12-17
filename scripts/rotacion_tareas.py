@@ -1023,6 +1023,22 @@ if PASO in ('1', '2', '3', '4', '5'):
         print('PASO: huecos arreglados', arregl, 'quedan', len(quedan), 'rellenados repitiendo', len(rellenos))
         for x in rellenos: print('   relleno', x)
         for x in quedan: print('   queda', x)
+    # 4a') quien va solo el lunes al ciclo 1 (trabaja el finde y libra martes y miércoles): siempre encajado 2 o RFID
+    LUNES = {}
+    if os.environ.get('LUNES_E2', '1') == '1' and int(PASO_N) >= 5:
+        for w in range(len(SEM)):
+            for G, gente in grupos_semana(w).items():
+                for p, ds in gente.items():
+                    if ds & {0, 1, 2} != {0} or len(gente) < 2 or t_de(w, G, p, 0) == 'PRODUCT CARE': continue
+                    sem = {t_de(w, gg, p, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC) if (gg, c) != (G, 0)}
+                    ant = max(((ww, c, gg) for (ww, gg, qq), ts in nuevo.items() if qq == p for c in (0, 1)
+                               if ts[c] and (ww, c) < (w, 0)), default=None)
+                    prev = t_de(ant[0], ant[2], p, ant[1]) if ant else None
+                    ya = {t_de(w, G, q, 0) for q in gente if q != p}
+                    t = min(('ENCAJADO 2', 'RFID'), key=lambda u: (u in sem or u == prev) * 100 + (u in ya) + (u == 'RFID') * 0.5)
+                    nuevo.setdefault((w, G, p), [None] * NC)[0] = t; LUNES[(w, G, p, 0)] = t
+        c_ = collections.Counter(LUNES.values())
+        print('PASO: solo el lunes -> encajado 2', c_['ENCAJADO 2'], 'RFID', c_['RFID'])
     # 4b) ciclo 2 partido: si una persona va solo el jueves y otra solo el viernes, comparten una tarea
     #     (p. ej. «carga jueves» y «carga viernes»), como si fueran una persona que hace el ciclo entero
     if os.environ.get('PARTIR', '1') == '1' and int(PASO_N) >= 5:
@@ -1059,7 +1075,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         import pickle
         from tres_semanas import mejorar_tres
         if os.environ.get('DUMP3'): pickle.dump((nuevo, info_c, PROCESADOS), open(os.environ['DUMP3'], 'wb'))
-        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO), W3=float(os.environ.get('W3', '200')),
+        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO) | set(LUNES), W3=float(os.environ.get('W3', '200')),
                      iters=int(os.environ.get('ITER3', '3000000')), seed=int(os.environ.get('SEED3', '1')))
     asig = nuevo
     # cuentas
