@@ -1,6 +1,7 @@
 """Análisis de una rotación anual: días en que falta varios o carga entre los presentes (con el motivo) y tramos de
 3 semanas de trabajo seguidas en que alguien no pasa por todas las tareas importantes.
-  python analisis_cobertura.py ROTACION.xlsx salida.xlsx"""
+  python analisis_cobertura.py ROTACION.xlsx salida.xlsx [finde]
+El product care no cuenta como encajado. Con 'finde', la tarea del finde (columna K) también cuenta en los tramos."""
 import sys, collections, datetime as dt
 SRC, OUT = sys.argv[1:3]
 from comparar_excels_tareas import base_calendario, leer_tareas, MESES
@@ -9,7 +10,8 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 g = base_calendario('../data/Calendario_2027_tareas_A_finde.xlsx')
 SEM, nice, CIC = g['SEM'], g['nice'], g['CICLOS']
-a = leer_tareas(SRC, g, False)
+FINDE = len(sys.argv) > 3 and sys.argv[3] == 'finde'
+a = leer_tareas(SRC, g, FINDE)
 GR = ('MAÑANA', 'TARDE', 'NOCHE')
 DN = ['lun', 'mar', 'mié', 'jue', 'vie']
 IMPS = ['VARIOS', 'CARGA', 'PRODUCT CARE', 'ENCAJADO']
@@ -85,8 +87,7 @@ for q in ORDEN:
     sem_trab = sorted({w for (w, G, qq), ts in a.items() if qq == q and (ts[0] or ts[1])})
     for i in range(len(sem_trab) - 2):
         ws = sem_trab[i:i + 3]
-        hechas = {tk(w, grupo_de(w, q), q, ci) for w in ws for ci in (0, 1)}
-        if 'PRODUCT CARE' in hechas: hechas.add('ENCAJADO')     # el product care absorbe el encajado
+        hechas = {t for w in ws for (ww, G, qq), ts in a.items() if ww == w and qq == q for t in ts[:3 if FINDE else 2]}
         falta = [t for t in IMPS if t not in hechas]
         ventanas[q] += 1
         if not falta: continue
@@ -95,7 +96,7 @@ for q in ORDEN:
         hueco = ws[-1] - ws[0] > 2
         tramos.append([nice(q), f'{SEM[ws[0]][1].day} {MESES[SEM[ws[0]][1].month - 1]} – {(SEM[ws[-1]][1] + dt.timedelta(days=6)).day} '
                        f'{MESES[(SEM[ws[-1]][1] + dt.timedelta(days=6)).month - 1]}', ', '.join(t.lower() for t in falta),
-                       ' · '.join('/'.join((tk(w, grupo_de(w, q), q, ci) or '—').lower() for ci in (0, 1)) for w in ws),
+                       ' · '.join('/'.join((tk(w, grupo_de(w, q), q, ci) or '—').lower() for ci in ((0, 1, 2) if FINDE else (0, 1))) for w in ws),
                        'sí' if hueco else '', 'sí' if any(t != 'PRODUCT CARE' for t in falta) else 'solo PC'])
 
 # Excel
@@ -128,7 +129,7 @@ for G in ('Mañana', 'Tarde', 'Noche'):
     ws.append([f'   en {G.lower()}', sum(f[1] == G for f in filas)])
 ws.append([])
 ws.append(['Tramos de 3 semanas de trabajo seguidas sin pasar por las 4 importantes', len(tramos)])
-ws.append(['   … les falta varios, carga o encajado (regla de las 3 semanas; la semana de PC cuenta como encajado)', sum(t[5] == 'sí' for t in tramos)])
+ws.append(['   … les falta varios, carga o encajado (regla de las 3 semanas; el PC no cuenta como encajado)', sum(t[5] == 'sí' for t in tramos)])
 ws.append(['   … solo les falta el product care (no cabe: cada uno lleva unas 8 semanas de PC al año)', sum(t[5] == 'solo PC' for t in tramos)])
 ws.append([])
 ws.append(['Persona', 'Tramos de 3 semanas', 'Sin varios, carga o encajado', 'Sin product care'])
@@ -145,7 +146,7 @@ hoja(ws2, ['Día', 'Turno', 'Personas ese día', 'Falta', 'Quién está y qué h
      color=lambda ws_, r: setattr(ws_.cell(r, 6), 'fill', V if ws_.cell(r, 6).value == 'sí' else R))
 
 ws3 = wb.create_sheet('Tramos 3 semanas')
-hoja(ws3, ['Persona', 'Tramo (3 semanas de trabajo)', 'Le falta', 'Tareas semana a semana (ciclo 1/ciclo 2)',
+hoja(ws3, ['Persona', 'Tramo (3 semanas de trabajo)', 'Le falta', 'Tareas semana a semana (ciclo 1/ciclo 2' + ('/finde)' if FINDE else ')'),
            'Con semanas sin trabajar en medio', '¿Falta varios, carga o encajado?'],
      tramos, [16, 22, 26, 62, 14, 14],
      color=lambda ws_, r: setattr(ws_.cell(r, 6), 'fill', R if ws_.cell(r, 6).value == 'sí' else A))

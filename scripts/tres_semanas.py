@@ -1,5 +1,6 @@
 """Regla de las 3 semanas: en cada 3 semanas de trabajo seguidas, cada persona pasa por varios, carga y encajado
-(la semana de product care cuenta como encajado, porque lo absorbe).
+(el product care NO cuenta como encajado: corta la cadena pero no sustituye a ninguna). En la versión con finde, la tarea
+del finde también cuenta: con 1 persona, varios; con 2, varios y carga.
 
 Recocido simulado sobre las tareas de cada ciclo (intercambios entre dos personas, giros entre tres y cambios a la
 tarea que falta). Nunca crea repeticiones (la misma tarea en ciclos seguidos o dos veces en la misma semana), no da
@@ -46,7 +47,8 @@ def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, W3=150, ite
         for k in KQ[q]:
             ts = nuevo[k]
             if ts[0] or ts[1]:
-                d.setdefault(k[0], set()).update('ENCAJADO' if t == PC else t for t in ts[:2] if t)
+                d.setdefault(k[0], set()).update(t for t in ts[:2] if t)
+                if len(ts) > 2 and ts[2]: d[k[0]].add(ts[2])
         ws = sorted(d); n = 0
         for i in range(len(ws) - 2):
             h = d[ws[i]] | d[ws[i + 1]] | d[ws[i + 2]]

@@ -1005,7 +1005,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         for x in rellenos: print('   relleno', x)
         for x in quedan: print('   queda', x)
     # 5) regla de las 3 semanas: en cada 3 semanas de trabajo seguidas, cada persona pasa por varios, carga y encajado
-    #    (la semana de product care cuenta como encajado). Ver tres_semanas.py
+    #    (el product care no cuenta como encajado; con finde, la tarea del finde cuenta). Ver tres_semanas.py
     if os.environ.get('TRES', '1') == '1' and int(PASO_N) >= 5:
         import pickle
         from tres_semanas import mejorar_tres
