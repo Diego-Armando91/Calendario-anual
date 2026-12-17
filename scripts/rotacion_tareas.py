@@ -231,6 +231,19 @@ def tareas_para(n, slots):
     while len(lst) < slots: lst.append(extra.pop(0) if extra else 'ENCAJADO 2')
     return lst
 
+TARDE3 = os.environ.get('TARDE3', '1') == '1'
+def tareas_g(grupo, n, slots):
+    """tareas del ciclo; en la tarde, con 3 o menos no hay product care: el del PC hace encajado (Juanma se va y se quedan 3)"""
+    lst = tareas_para(n, slots)
+    if TARDE3 and grupo == 'TARDE' and n <= 3 and 'PRODUCT CARE' in lst:
+        lst[lst.index('PRODUCT CARE')] = 'ENCAJADO' if 'ENCAJADO' not in lst else 'ENCAJADO 2'
+    return lst
+
+CRUCE = os.environ.get('CRUCE', '1') == '1'
+def juanma_cm(w):
+    """días que Juanma hace la central de mañana (coincide 3 horas con la tarde)"""
+    return {d for d, c in trabajo[w].get('JUANMA', {}).items() if c == 'CM'}
+
 PC_NIVEL = float(os.environ.get('PC_NIVEL', '20'))   # preferir a los de 5 días (sin pasar por encima del reparto justo)
 def plan_pc(seed=0):
     """Reparte el Product care de todo el año por turnos: primero la mañana (para saber cuándo lo lleva Juanma),
@@ -363,10 +376,10 @@ def plan_pc_global(seed=0):
                 pres = sin_uno(pres, dias)
                 n = max((sum(1 for p in pres if d in pres[p]) for d in dias), default=0)
                 info.append((pres, n))
-            if not any('PRODUCT CARE' in tareas_para(n, len(pres)) for pres, n in info): continue
+            if not any('PRODUCT CARE' in tareas_g(grupo, n, len(pres)) for pres, n in info): continue
             cand = candidatos_pc(gente)
             if not cand: continue
-            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_para(n, len(pres)) and not solo_dos(pres, p)]))
+            nec[(w, grupo)] = {p: len(set().union(*[pres[p] for pres, n in info if p in pres and 'PRODUCT CARE' in tareas_g(grupo, n, len(pres)) and not solo_dos(pres, p)]))
                                for p in cand}
             comp[(w, grupo)] = set(niveles_pc(gente)[0])
     gente_tot = sorted({p for w in range(len(SEM)) for p in trabajo[w]})
@@ -706,7 +719,7 @@ if PASO in ('1', '2', '3', '4', '5'):
                 pres = sin_uno(pres, dias)
                 if not pres: continue
                 n = max(sum(1 for p in pres if d in pres[p]) for d in dias)
-                lst = tareas_para(n, len(pres)); activos = set().union(*pres.values())
+                lst = tareas_g(grupo, n, len(pres)); activos = set().union(*pres.values())
                 pc = PLAN_PC.get((w, grupo))
                 if pc in pres and solo_dos(pres, pc): pc = None      # algún día quedan 2: varios y carga todo el ciclo, sin PC
                 uno = {p: (ci == 0 or FINDE or (UNO_FUERA and UNO_CICLOS == '12')) and len(pres[p]) == 1 and len(activos) > 1 for p in pres}
@@ -728,6 +741,23 @@ if PASO in ('1', '2', '3', '4', '5'):
             if q_ not in personas or (solo and g_ != solo) or (menos and g_ == menos): continue
             if k in BASE_FIJA: nuevo[k] = list(BASE_FIJA[k])
             else: del nuevo[k]
+    def prohibidas(q, w, G, ci):
+        """Juanma (central) y la tarde coinciden 3 horas: no pueden tener la misma tarea (salvo product care)"""
+        if not CRUCE or ci == 2: return set()
+        jd = juanma_cm(w) & set(CICLOS[ci])
+        if not jd: return set()
+        if G == 'TARDE':
+            pr = info_c.get((w, 'TARDE', ci), ({},))[0]
+            if q in pr and not (pr[q] & jd): return set()
+            jt = (nuevo.get((w, 'MAÑANA', 'JUANMA')) or [None] * NC)[ci]
+            return {jt} - {None, 'PRODUCT CARE'}
+        if G == 'MAÑANA' and q == 'JUANMA':
+            pr = info_c.get((w, 'TARDE', ci), ({},))[0]
+            return {(nuevo.get((w, 'TARDE', x)) or [None] * NC)[ci] for x in pr if pr[x] & jd} - {None, 'PRODUCT CARE'}
+        return set()
+    def relevo(lst, quitar):
+        """la tarea que deja Juanma al irse la coge el de encajado 2 (o RFID)"""
+        return ['ENCAJADO 2' if 'ENCAJADO 2' not in lst else 'RFID'] if quitar & set(lst) else []
     PEN_HUECO = int(os.environ.get('PEN_HUECO', '80')); PEN_ACTIVA = [False]
     COBERTURA = os.environ.get('COBERTURA', '1') == '1'; PROCESADOS = set(); W_COB = float(os.environ.get('W_COB', '400'))
     def pen_cob(w, G, ci, FJ_, asig_fj):
@@ -742,6 +772,8 @@ if PASO in ('1', '2', '3', '4', '5'):
             pr_d = [q for q in pres if d in pres[q]]; k = len(pr_d)
             if k < 2: continue
             tiene = {tk(q) for q in pr_d}
+            if CRUCE and G == 'TARDE' and d in juanma_cm(w):      # Juanma cuenta también en la tarde
+                tiene.add((nuevo.get((w, 'MAÑANA', 'JUANMA')) or [None] * NC)[ci])
             falta = [W_COB for t in ('VARIOS', 'CARGA') if t not in tiene]
             if k >= 3 and not ({'PRODUCT CARE', 'ENCAJADO'} & tiene): falta.append(W_COB * 0.4)
             if k >= 4 and hay_pc and 'ENCAJADO' not in tiene: falta.append(W_COB * 0.3)
@@ -792,8 +824,10 @@ if PASO in ('1', '2', '3', '4', '5'):
             for p in FJ:
                 if p not in pres: res[p] = [None]; continue
                 fijo = (nuevo.get((w, G, p)) or [None] * NC)[ci]
-                if fijo: res[p] = [fijo]; continue
-                ts = sorted(set(lst), key=lambda t: TAREAS.index(t))
+                proh = prohibidas(p, w, G, ci)
+                if fijo and (fijo not in proh or p == 'JUANMA'): res[p] = [fijo]; continue
+                if fijo: res[p] = relevo(lst, proh) or ['RFID']; continue
+                ts = sorted((set(lst) - proh) | set(relevo(lst, proh)), key=lambda t: TAREAS.index(t))
                 if uno[p] and not UNO_SUAVE: ts = [t for t in ts if t not in IMPORTANTES] + [None]   # 1 día: tarea menor o en blanco
                 elif uno[p]: ts = ts + [None]
                 elif int(PASO_N) >= 5: ts = ts + [None]                             # si los rotativos ya lo cubren todo
@@ -864,9 +898,11 @@ if PASO in ('1', '2', '3', '4', '5'):
                 if k not in info_c or p not in info_c[k][0]: res[p] = [None]; continue
                 pres, lst, activos, uno = info_c[k]
                 fijo = (nuevo.get((w, G, p)) or [None] * NC)[ci]
-                if fijo: res[p] = [fijo]; continue
+                proh = prohibidas(p, w, G, ci)
+                if fijo and (fijo not in proh or p == 'JUANMA'): res[p] = [fijo]; continue
+                if fijo: res[p] = relevo(lst, proh) or ['RFID']; continue
                 ocup = {(nuevo.get((w, G, q)) or [None] * NC)[ci] for q in pres if q not in FJ} - {None}
-                ts = sorted(set(lst) - ocup, key=lambda t: TAREAS.index(t))
+                ts = sorted((set(lst) - ocup - proh) | (set(relevo(lst, proh)) - ocup), key=lambda t: TAREAS.index(t))
                 if uno[p] and not UNO_SUAVE: ts = [t for t in ts if t not in IMPORTANTES]
                 res[p] = ts + [None]
             return res
@@ -932,6 +968,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         pres, lst, activos, uno = info_c[(w, G, ci)]
         if uno[q] and t in IMPORTANTES and not UNO_SUAVE: return False
         if t == 'PRODUCT CARE': return False
+        if t in prohibidas(q, w, G, ci): return False
         semana = {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC) if (gg, c) != (G, ci)} - {None}
         if t in semana: return False
         seq = sorted((ww, c, gg) for (ww, gg, qq), ts in nuevo.items() if qq == q for c in (0, 1) if ts[c] and (ww, c) != (w, ci))
@@ -982,7 +1019,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         for (w, G, ci), (pres, lst, activos, uno) in sorted(info_c.items(), key=lambda x: (x[0][0], x[0][2])):
             if G == 'NOCHE' and int(PASO_N) < 5: continue
             for _ in range(3):
-                hechas = [t_de(w, G, q, ci) for q in pres]
+                hechas = [t_de(w, G, q, ci) for q in pres] + ([t_de(w, 'MAÑANA', 'JUANMA', ci)] if CRUCE and G == 'TARDE' and juanma_cm(w) & set(CICLOS[ci]) else [])
                 falta = [t for t in lst if t not in hechas]
                 blancos = [q for q in pres if not t_de(w, G, q, ci) and q in YA]
                 if not falta or not blancos: break
@@ -1011,12 +1048,12 @@ if PASO in ('1', '2', '3', '4', '5'):
                     if hecho: break
                 if not hecho: break
                 arregl += 1
-            hechas = [t_de(w, G, q, ci) for q in pres]
+            hechas = [t_de(w, G, q, ci) for q in pres] + ([t_de(w, 'MAÑANA', 'JUANMA', ci)] if CRUCE and G == 'TARDE' and juanma_cm(w) & set(CICLOS[ci]) else [])
             falta = [t for t in lst if t not in hechas]; blancos = [q for q in pres if not t_de(w, G, q, ci) and q in YA]
             if falta and blancos:
                 pres_ = info_c[(w, G, ci)][0]; uno_ = info_c[(w, G, ci)][3]
                 def sem_(q): return {t_de(w, gg, q, c) for gg in ('MAÑANA', 'TARDE', 'NOCHE') for c in range(NC)} - {None}
-                ok = [(q, u) for u in falta for q in blancos if not (uno_[q] and u in IMPORTANTES) and u not in sem_(q)]
+                ok = [(q, u) for u in falta for q in blancos if not (uno_[q] and u in IMPORTANTES) and u not in sem_(q) and u not in prohibidas(q, w, G, ci)]
                 if ok and RELLENAR:
                     q, u = ok[0]; nuevo.setdefault((w, G, q), [None] * NC)[ci] = u; rellenos.append((SEM[w][1], G, ci, q, u)); continue
                 quedan.append((SEM[w][1], G, ci, falta, blancos, 'se podria repitiendo' if ok else 'ni repitiendo'))
@@ -1035,7 +1072,8 @@ if PASO in ('1', '2', '3', '4', '5'):
                                if ts[c] and (ww, c) < (w, 0)), default=None)
                     prev = t_de(ant[0], ant[2], p, ant[1]) if ant else None
                     ya = {t_de(w, G, q, 0) for q in gente if q != p}
-                    t = min(('ENCAJADO 2', 'RFID'), key=lambda u: (u in sem or u == prev) * 100 + (u in ya) + (u == 'RFID') * 0.5)
+                    proh = prohibidas(p, w, G, 0)
+                    t = min(('ENCAJADO 2', 'RFID'), key=lambda u: (u in proh) * 1000 + (u in sem or u == prev) * 100 + (u in ya) + (u == 'RFID') * 0.5)
                     nuevo.setdefault((w, G, p), [None] * NC)[0] = t; LUNES[(w, G, p, 0)] = t
         c_ = collections.Counter(LUNES.values())
         print('PASO: solo el lunes -> encajado 2', c_['ENCAJADO 2'], 'RFID', c_['RFID'])
@@ -1075,7 +1113,7 @@ if PASO in ('1', '2', '3', '4', '5'):
         import pickle
         from tres_semanas import mejorar_tres
         if os.environ.get('DUMP3'): pickle.dump((nuevo, info_c, PROCESADOS), open(os.environ['DUMP3'], 'wb'))
-        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO) | set(LUNES), W3=float(os.environ.get('W3', '200')),
+        mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=set(PARTIDO) | set(LUNES), prohibidas=prohibidas if CRUCE else None, W3=float(os.environ.get('W3', '200')),
                      iters=int(os.environ.get('ITER3', '3000000')), seed=int(os.environ.get('SEED3', '1')))
     asig = nuevo
     # cuentas

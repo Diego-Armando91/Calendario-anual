@@ -47,6 +47,20 @@ def vecinas(q, w, ci):
     return (l[i - 1][2] if i > 0 else None), (l[i + 1][2] if i + 1 < len(l) else None)
 
 
+def jcm(w): return {d for d, c in g['trabajo'][w].get('JUANMA', {}).items() if c == 'CM'}
+
+
+# 0) cruces con Juanma (central): la tarde no puede tener su misma tarea, salvo product care
+cruces = []
+for w in range(len(SEM)):
+    tg = g['grupos_semana'](w).get('TARDE', {})
+    for ci, d in enumerate(CIC):
+        jd = jcm(w) & set(d); jt = tk(w, 'MAÑANA', 'JUANMA', ci)
+        if not jd or jt in (None, 'PRODUCT CARE'): continue
+        for q, ds in tg.items():
+            if ds & jd and tk(w, 'TARDE', q, ci) == jt: cruces.append((str(SEM[w][1]), ci + 1, nice(q), jt))
+print('cruces con Juanma', len(cruces), cruces[:10])
+
 # 1) días sin varios o carga
 filas = []
 for w in range(len(SEM)):
@@ -59,6 +73,7 @@ for w in range(len(SEM)):
                 pd = [q for q in pr if dd in pr[q]]; k = len(pd)
                 if k < 2: continue
                 ti = {tk(w, G, q, ci) for q in pd}
+                if G == 'TARDE' and dd in jcm(w): ti.add(tk(w, 'MAÑANA', 'JUANMA', ci))   # Juanma (central) cuenta en la tarde
                 falta = [t for t in ('VARIOS', 'CARGA') if t not in ti]
                 if not falta: continue
                 motivos = []

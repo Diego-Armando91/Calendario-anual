@@ -13,7 +13,7 @@ VCE = ('VARIOS', 'CARGA', 'ENCAJADO')
 PC = 'PRODUCT CARE'
 
 
-def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=(), W3=150, iters=300000, seed=0, log=print):
+def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=(), prohibidas=None, W3=150, iters=300000, seed=0, log=print):
     rng = random.Random(seed)
     KQ = collections.defaultdict(set)
     for k in nuevo: KQ[k[2]].add(k)
@@ -29,6 +29,7 @@ def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=(), W
         if t is None: return True
         uno = info_c[(w, G, ci)][3]
         if t == PC or (uno[q] and t in IMPORTANTES and not UNO_SUAVE): return False
+        if prohibidas and t in prohibidas(q, w, G, ci): return False
         ant = sig = None
         for (ww, gg, _) in KQ[q]:
             ts = nuevo[(ww, gg, q)]
@@ -88,9 +89,12 @@ def mejorar_tres(nuevo, info_c, NC, pen_cob, IMPORTANTES, UNO_SUAVE, fijas=(), W
             for q, t in antes.items(): poner(w, G, q, ci, t)
             continue
         nv = {q: viol(q) for q in cambio}; nc = pen_cob(w, G, ci, set(), {})
-        delta = W3 * sum(nv[q] - V[q] for q in cambio) + nc - COB[k]
+        k2 = (w, 'TARDE', ci) if (G == 'MAÑANA' and 'JUANMA' in cambio and (w, 'TARDE', ci) in COB) else None
+        nc2 = pen_cob(*k2, set(), {}) if k2 else 0
+        delta = W3 * sum(nv[q] - V[q] for q in cambio) + nc - COB[k] + (nc2 - COB[k2] if k2 else 0)
         if delta <= 0 or rng.random() < math.exp(-delta / T):
             V.update(nv); COB[k] = nc; total += delta; acept += 1
+            if k2: COB[k2] = nc2
             if total < mejor - 1e-6:
                 mejor = total; foto = {kk: list(v) for kk, v in nuevo.items()}
         else:
